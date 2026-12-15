@@ -98,8 +98,10 @@ public class DexUtils {
 
     /**
      * Same as {@link #injectInvokeMethod(String, String, String)}, but types matched by
-     * {@code skipType} are left untouched. Keep-in-place (Compose) classes use this: the
-     * injected call references JniBridge, which may not be ready when they load.
+     * {@code skipType} are left untouched. Keep-in-place (Compose) classes and, with
+     * keep-classes, classes matched by the protect rules use this: their method bodies
+     * are not extracted, and they may load before the shell is ready, when the injected
+     * call that resolves JniBridge would fail.
      */
     public static void injectInvokeMethod(String inputDex, String outputDex, String jniClass,
                                           java.util.function.Predicate<String> skipType) throws IOException {
