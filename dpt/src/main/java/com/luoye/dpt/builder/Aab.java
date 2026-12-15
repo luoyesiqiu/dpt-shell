@@ -233,12 +233,16 @@ public class Aab extends AndroidPackage {
 
         aab.writeConfig(aabMainProcessPath, encKey);
 
-        aab.buildPackage(aabFile.getAbsolutePath(), aabMainProcessPath, FileUtils.getUserDir());
+        boolean buildSuccess = aab.buildPackage(aabFile.getAbsolutePath(), aabMainProcessPath, FileUtils.getUserDir());
 
         File apkMainProcessFile = new File(aabMainProcessPath);
 
         if (apkMainProcessFile.exists()) {
             FileUtils.deleteRecurse(apkMainProcessFile);
+        }
+        if (!buildSuccess) {
+            throw new IllegalStateException("Signing the protected package failed. "
+                    + "The unsigned package was kept for manual signing.");
         }
         LogUtils.info("All done.");
     }
