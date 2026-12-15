@@ -277,6 +277,32 @@ public abstract class AndroidPackage {
         this.packageName = packageName;
     }
 
+    /**
+     * Resolve a class name from AndroidManifest.xml to its fully qualified
+     * form. Android allows relative names there: a leading dot means the
+     * manifest package is prepended (".MyApplication" in package
+     * "com.example" is "com.example.MyApplication"), and a name without any
+     * dot is also taken as relative to the manifest package. The shell loads
+     * the original Application and AppComponentFactory by name, so it needs
+     * the fully qualified form.
+     */
+    protected String resolveManifestClassName(String className) {
+        if (className == null || className.isEmpty()) {
+            return "";
+        }
+        String pkg = getPackageName();
+        if (pkg == null || pkg.isEmpty()) {
+            return className;
+        }
+        if (className.startsWith(".")) {
+            return pkg + className;
+        }
+        if (!className.contains(".")) {
+            return pkg + "." + className;
+        }
+        return className;
+    }
+
     public void setDumpCode(boolean dumpCode) {
         this.dumpCode = dumpCode;
     }

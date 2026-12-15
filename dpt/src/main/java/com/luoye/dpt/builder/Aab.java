@@ -103,8 +103,7 @@ public class Aab extends AndroidPackage {
         String androidManifestFile = getManifestFilePath(packageOutDir);
         String appName = AabManifestEditor.getApplicationName(androidManifestFile);
 
-        appName = appName == null ? "" : appName;
-        appName = appName.startsWith(".") ? appName.substring(1) : appName;
+        appName = resolveManifestClassName(appName);
 
         ShellConfig shellConfig = ShellConfig.getInstance();
         shellConfig.setApplicationName(appName);
@@ -115,7 +114,7 @@ public class Aab extends AndroidPackage {
         String androidManifestFile = getManifestFilePath(packageOutDir);
         String acfName = AabManifestEditor.getAppComponentFactory(androidManifestFile);
 
-        acfName = acfName == null ? "" : acfName;
+        acfName = resolveManifestClassName(acfName);
 
         ShellConfig shellConfig = ShellConfig.getInstance();
         shellConfig.setAppComponentFactoryName(acfName);
