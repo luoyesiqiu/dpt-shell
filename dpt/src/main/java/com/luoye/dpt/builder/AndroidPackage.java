@@ -710,10 +710,19 @@ public abstract class AndroidPackage {
                     DexUtils.injectInvokeMethod(dexFile.getAbsolutePath(),
                             injectedDexFile.getAbsolutePath(),
                             shellConfig.getJniClassNameSig(),
-                            // Keep-in-place (Compose) classes stay in the main dex and may load
-                            // before the shell is ready, so never inject the reflective call
-                            // that resolves JniBridge into them.
-                            isKeepClasses() ? DexUtils::isKeepInPlace : null
+                            // With keep-classes, classes matched by the rules are moved to
+                            // the keep dex unextracted, and keep-in-place (Compose) classes
+                            // stay in the main dex. Both may load before the shell is ready
+                            // (for example a Shizuku UserService kept via the rules file,
+                            // which starts in a process where the shell was never loaded),
+                            // so never inject the reflective call that resolves JniBridge
+                            // into them. Their method bodies are intact, so they do not
+                            // need the clinit trigger; extracted classes they call still
+                            // carry their own injected clinit.
+                            isKeepClasses()
+                                    ? type -> DexUtils.isKeepInPlace(type)
+                                            || ProtectRules.getInstance().matchRules(type)
+                                    : null
                     );
 
                     dexFile.delete();
