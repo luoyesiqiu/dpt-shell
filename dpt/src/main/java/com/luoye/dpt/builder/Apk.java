@@ -150,8 +150,7 @@ public class Apk extends AndroidPackage {
         ShellConfig shellConfig = ShellConfig.getInstance();
         String appName = ApkManifestEditor.getApplicationName(androidManifestFile);
 
-        appName = appName == null ? "" : appName;
-        appName = appName.startsWith(".") ? appName.substring(1) : appName;
+        appName = resolveManifestClassName(appName);
 
         shellConfig.setApplicationName(appName);
     }
@@ -163,7 +162,7 @@ public class Apk extends AndroidPackage {
 
         String acfName = ApkManifestEditor.getAppComponentFactory(androidManifestFile);
 
-        acfName = acfName == null ? "" : acfName;
+        acfName = resolveManifestClassName(acfName);
 
         shellConfig.setAppComponentFactoryName(acfName);
     }
