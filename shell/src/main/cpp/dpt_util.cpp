@@ -150,13 +150,18 @@ bool isMemReadable(const void *addr, size_t len) {
 static int separate_dex_number(std::string &str) {
     int sum = 0;
     int mul = 1;
-    bool seen_digit = false;    for (size_t i = str.size(); i > 0; i--) {
-        unsigned char c = static_cast<unsigned char>(str[i - 1]); if (isdigit(c)) { seen_digit = true;
+    bool seen_digit = false;
+    for (size_t i = str.size(); i > 0; i--) {
+        unsigned char c = static_cast<unsigned char>(str[i - 1]);
+        if (isdigit(c)) {
+            seen_digit = true;
             int number = c - '0';
             sum += (number * mul);
             mul *= 10;
         } else {
-            if (seen_digit) break;
+            if (seen_digit) {
+                break;
+            }
         }
     }
     return sum;
@@ -190,8 +195,14 @@ int parse_dex_number(std::string &location) {
     return num;
 }
 
-void parseClassName(const char *src, char *dest, size_t dest_size) { if (src == nullptr || dest == nullptr || dest_size == 0) { return; } dest[0] = '\0'; size_t i = 0;
-    for (; src[i] != '\0' && i + 1 < dest_size; i++) { dest[i + 1] = '\0';
+void parseClassName(const char *src, char *dest, size_t dest_size) {
+    if (src == nullptr || dest == nullptr || dest_size == 0) {
+        return;
+    }
+    dest[0] = '\0';
+    size_t i = 0;
+    for (; src[i] != '\0' && i + 1 < dest_size; i++) {
+        dest[i + 1] = '\0';
         if (*(src + i) == '.') {
             dest[i] = '/';
         } else {
