@@ -811,7 +811,7 @@ public abstract class AndroidPackage {
         return dexFiles;
     }
 
-    protected void buildPackage(String originPackagePath, String unpackFilePath, String savePath) {
+    protected boolean buildPackage(String originPackagePath, String unpackFilePath, String savePath) {
         String outputPath = getOutputPath();
         File outputPathFile;
         String outputDir;
@@ -912,13 +912,28 @@ public abstract class AndroidPackage {
 
         LogUtils.info("unsign package file: %s, exists: %s", willSignPackageFile.getAbsolutePath(), willSignPackageFile.exists());
 
-        String resultPath = signedPackageFile.exists() ? signedPackageFile.getAbsolutePath() : willSignPackageFile.getAbsolutePath();
+        boolean signFailed = isSign() && (!signResult || !signedPackageFile.isFile() || signedPackageFile.length() == 0);
+        if (signFailed) {
+            // The signer may leave an empty or partial output file behind.
+            // Never report it as the protected package: remove it and keep
+            // the unsigned package so it can be signed manually.
+            if (signedPackageFile.exists()) {
+                signedPackageFile.delete();
+            }
+            LogUtils.error("sign package failed!");
+            LogUtils.error("unsigned package file kept for manual signing: "
+                    + willSignPackageFile.getAbsolutePath());
+        }
 
-        if (signResult && willSignPackageFile.exists()) {
+        String resultPath = !signFailed && signedPackageFile.exists()
+                ? signedPackageFile.getAbsolutePath()
+                : willSignPackageFile.getAbsolutePath();
+
+        if (signResult && !signFailed && willSignPackageFile.exists()) {
             willSignPackageFile.delete();
         }
 
-        if(signResult) {
+        if(signResult && !signFailed) {
             LogUtils.info("signed package file: " + signedPackageFile.getAbsolutePath());
         }
 
@@ -937,7 +952,10 @@ public abstract class AndroidPackage {
         if (keyStoreFile.exists()) {
             keyStoreFile.delete();
         }
-        LogUtils.info("protected package output path: " + resultPath + "\n");
+        if (!signFailed) {
+            LogUtils.info("protected package output path: " + resultPath + "\n");
+        }
+        return !signFailed;
     }
 
     private boolean signPackageDebug(String packagePath, String keyStorePath, String signedPackagePath) {
