@@ -258,9 +258,9 @@ DPT_ENCRYPT jobject getApplicationInstance(JNIEnv *env, jstring applicationClass
     if (g_realApplicationInstance == nullptr) {
         const char *applicationClassNameChs = env->GetStringUTFChars(applicationClassName, nullptr);
 
-        size_t len = strnlen(applicationClassNameChs,128) + 1;
+        size_t len = strlen(applicationClassNameChs) + 1;
         char *appNameChs = static_cast<char *>(calloc(len, 1));
-        parseClassName(applicationClassNameChs, appNameChs);
+        parseClassName(applicationClassNameChs, appNameChs, len);
 
         DLOGD("getApplicationInstance %s -> %s",applicationClassNameChs,appNameChs);
 
@@ -363,7 +363,7 @@ DPT_ENCRYPT jobject replaceApplicationOnLoadedApk(JNIEnv *env, jclass __unused, 
     const char *applicationNameChs = env->GetStringUTFChars(realApplicationClassName, nullptr);
     DLOGD("applicationName = %s", applicationNameChs);
     char realApplicationNameChs[128] = {0};
-    parseClassName(applicationNameChs, realApplicationNameChs);
+    parseClassName(applicationNameChs, realApplicationNameChs, sizeof(realApplicationNameChs));
     env->ReleaseStringUTFChars(realApplicationClassName, applicationNameChs);
 
     jstring realApplicationName = env->NewStringUTF(realApplicationNameChs);

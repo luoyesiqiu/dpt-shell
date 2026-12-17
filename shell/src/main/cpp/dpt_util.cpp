@@ -44,9 +44,9 @@ std::string find_so_path(const char *so_name) {
     FILE *fp = fopen(maps_path, "r");
 
 #ifdef __LP64__
-    const char* maps_line_fmt = AY_OBFUSCATE("%*llx-%*llx %*s %*llx %*s %*s %s");
+    const char* maps_line_fmt = AY_OBFUSCATE("%*llx-%*llx %*s %*llx %*s %*s %511s");
 #else
-    const char *maps_line_fmt = AY_OBFUSCATE("%*x-%*x %*s %*x %*s %*s %s");
+    const char *maps_line_fmt = AY_OBFUSCATE("%*x-%*x %*s %*x %*s %*s %511s");
 #endif
 
     const char *want_base = path_basename(so_name);
@@ -62,7 +62,7 @@ std::string find_so_path(const char *so_name) {
             if (read_line++ >= MAX_READ_LINE) {
                 break;
             }
-            char item_name[256] = {0};
+            char item_name[512] = {0};
 
             int ret = sscanf(line, maps_line_fmt, item_name);
 
@@ -150,13 +150,18 @@ bool isMemReadable(const void *addr, size_t len) {
 static int separate_dex_number(std::string &str) {
     int sum = 0;
     int mul = 1;
-    for (auto it = str.cend(); it >= str.cbegin(); it--) {
-        if (isdigit(*it)) {
-            int number = *it - '0';
+    bool seen_digit = false;
+    for (size_t i = str.size(); i > 0; i--) {
+        unsigned char c = static_cast<unsigned char>(str[i - 1]);
+        if (isdigit(c)) {
+            seen_digit = true;
+            int number = c - '0';
             sum += (number * mul);
             mul *= 10;
         } else {
-            if (sum != 0) break;
+            if (seen_digit) {
+                break;
+            }
         }
     }
     return sum;
@@ -190,8 +195,14 @@ int parse_dex_number(std::string &location) {
     return num;
 }
 
-void parseClassName(const char *src, char *dest) {
-    for (int i = 0; *(src + i) != '\0'; i++) {
+void parseClassName(const char *src, char *dest, size_t dest_size) {
+    if (src == nullptr || dest == nullptr || dest_size == 0) {
+        return;
+    }
+    dest[0] = '\0';
+    size_t i = 0;
+    for (; src[i] != '\0' && i + 1 < dest_size; i++) {
+        dest[i + 1] = '\0';
         if (*(src + i) == '.') {
             dest[i] = '/';
         } else {
@@ -735,9 +746,9 @@ DPT_ENCRYPT int find_in_maps(int count, ...) {
     int found = 0;
 
 #ifdef __LP64__
-    const char* maps_line_fmt = AY_OBFUSCATE("%*llx-%*llx %*s %*llx %*s %*s %s");
+    const char* maps_line_fmt = AY_OBFUSCATE("%*llx-%*llx %*s %*llx %*s %*s %511s");
 #else
-    const char *maps_line_fmt = AY_OBFUSCATE("%*x-%*x %*s %*x %*s %*s %s");
+    const char *maps_line_fmt = AY_OBFUSCATE("%*x-%*x %*s %*x %*s %*s %511s");
 #endif
 
     if (fp != nullptr) {
@@ -748,7 +759,7 @@ DPT_ENCRYPT int find_in_maps(int count, ...) {
             if (read_line++ >= MAX_READ_LINE) {
                 break;
             }
-            char item_name[128] = {0};
+            char item_name[512] = {0};
 
             int ret = sscanf(line, maps_line_fmt, item_name);
 
