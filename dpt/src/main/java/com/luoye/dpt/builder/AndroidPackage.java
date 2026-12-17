@@ -10,7 +10,6 @@ import com.luoye.dpt.config.ShellConfig;
 import com.luoye.dpt.dex.JunkCodeGenerator;
 import com.luoye.dpt.elf.ReadElf;
 import com.luoye.dpt.model.Instruction;
-import com.luoye.dpt.model.MultiDexCode;
 import com.luoye.dpt.task.ThreadPool;
 import com.luoye.dpt.util.CryptoUtils;
 import com.luoye.dpt.util.DexUtils;
@@ -658,7 +657,7 @@ public abstract class AndroidPackage {
 
     public void processDexFiles(String packageDir, String dexCodeSavePath, byte[] soKey) {
         List<File> dexFiles = getDexFiles(getDexDir(packageDir));
-        Map<Integer,List<Instruction>> instructionMap = new HashMap<>();
+        Map<Integer,List<Instruction>> instructionMap = new java.util.concurrent.ConcurrentHashMap<>();
         String appNameNew = Const.KEY_CODE_ITEM_STORE_NAME;
         String dataOutputPath = dexCodeSavePath + File.separator + appNameNew;
 
@@ -721,8 +720,7 @@ public abstract class AndroidPackage {
                 String extractedDexName = dexFile.getName().endsWith(".dex") ? dexFile.getName().replaceAll("\\.dex$", "_extracted.dat") : "_extracted.dat";
                 File extractedDexFile = new File(dexFile.getParent(), extractedDexName);
 
-                boolean obfuscate = !isSmaller();
-                List<Instruction> ret = DexUtils.extractAllMethods(dexFile, extractedDexFile, getPackageName(), isDumpCode(), obfuscate);
+                List<Instruction> ret = DexUtils.extractAllMethods(dexFile, extractedDexFile, getPackageName(), isDumpCode());
                 instructionMap.put(dexNo, ret);
 
                 File dexFileRightHashes = new File(dexFile.getParent(), FileUtils.getNewFileSuffix(dexFile.getName(),"dat"));
@@ -762,9 +760,7 @@ public abstract class AndroidPackage {
         if(isKeepClasses()) {
             LogUtils.info("Keep classes: %d, total classes: %d", keepClassesCount.get(), totalClassesCount.get());
         }
-        MultiDexCode multiDexCode = MultiDexCodeUtils.makeMultiDexCode(instructionMap);
-
-        MultiDexCodeUtils.writeMultiDexCode(dataOutputPath,multiDexCode);
+        MultiDexCodeUtils.writeMultiDexCode(dataOutputPath, instructionMap);
 
     }
     /**

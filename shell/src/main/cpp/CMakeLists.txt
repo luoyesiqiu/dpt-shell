@@ -12,8 +12,7 @@ set(DPT_NATIVE_SOURCE
         rc4/rc4.c
         common/dpt_string.c
         dex/dex_file.cpp
-        dex/MultiDexCode.cpp
-        dex/CodeItem.cpp
+        dex/CodeItemStore.cpp
         reflect/dalvik_system_BaseDexClassLoader.cpp
         reflect/dalvik_system_DexPathList.cpp
         reflect/java_io_File.cpp
