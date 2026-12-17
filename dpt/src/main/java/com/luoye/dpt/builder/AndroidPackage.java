@@ -898,7 +898,7 @@ public abstract class AndroidPackage {
                 ? signedPackageFile.getAbsolutePath()
                 : willSignPackageFile.getAbsolutePath();
 
-        if (signResult && willSignPackageFile.exists()) {
+        if (signResult && !signFailed && willSignPackageFile.exists()) {
             willSignPackageFile.delete();
         }
 
