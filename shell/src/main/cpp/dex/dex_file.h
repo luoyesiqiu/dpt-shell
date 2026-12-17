@@ -135,18 +135,24 @@ namespace dpt {
         // A decoded version of the method of a class_data_item
         struct ClassDataMethod {
         public:
-            uint32_t method_idx_delta_;  // delta of index into the method_ids array for MethodId
+            uint32_t method_idx_delta_;  // accumulated absolute index into the method_ids array
+            uint32_t method_idx_diff_;   // raw method_idx_diff encoded in class_data_item
             uint32_t access_flags_;
             uint32_t code_off_;
+            // Location and encoded length of this encoded_method in the dex file.
+            uint8_t *method_ptr_;
+            uint32_t method_len_;
 
             ClassDataMethod(uint32_t method_idx_delta_, uint32_t access_flags_, uint32_t code_off_)
                     :
-                    method_idx_delta_(method_idx_delta_), access_flags_(access_flags_),
-                    code_off_(code_off_) {
+                    method_idx_delta_(method_idx_delta_), method_idx_diff_(0),
+                    access_flags_(access_flags_), code_off_(code_off_),
+                    method_ptr_(nullptr), method_len_(0) {
             }
 
             ClassDataMethod() :
-                    method_idx_delta_(0), access_flags_(0), code_off_(0) {
+                    method_idx_delta_(0), method_idx_diff_(0), access_flags_(0), code_off_(0),
+                    method_ptr_(nullptr), method_len_(0) {
             }
         };
     };

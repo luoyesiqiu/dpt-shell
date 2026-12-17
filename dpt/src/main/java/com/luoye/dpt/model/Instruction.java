@@ -1,8 +1,9 @@
 package com.luoye.dpt.model;
 
-import java.util.Arrays;
-
 /**
+ * Metadata of a protected method. The insns are stored encrypted in place
+ * inside the dex, only the method id and original code_item offset are kept.
+ *
  * @author luoyesiqiu
  */
 public class Instruction {
@@ -15,36 +16,24 @@ public class Instruction {
         this.methodIndex = methodIndex;
     }
 
-    public int getInstructionDataSize() {
-        return instructionDataSize;
+    public int getCodeOff() {
+        return codeOff;
     }
 
-    public void setInstructionDataSize(int instructionDataSize) {
-        this.instructionDataSize = instructionDataSize;
-    }
-
-    public byte[] getInstructionsData() {
-        return instructionsData;
-    }
-
-    public void setInstructionsData(byte[] instructionsData) {
-        this.instructionsData = instructionsData;
+    public void setCodeOff(int codeOff) {
+        this.codeOff = codeOff;
     }
 
     @Override
     public String toString() {
         return "Instruction{" +
                 "methodIndex=" + methodIndex +
-                ", instructionDataSize=" + instructionDataSize +
-                ", instructionsData=" + Arrays.toString(instructionsData) +
+                ", codeOff=" + codeOff +
                 '}';
     }
 
-
     //Corresponding method_idx in dex
     private int methodIndex;
-    //instructionsData size
-    private int instructionDataSize;
-    //insns data
-    private byte[] instructionsData;
+    //Original code_item offset in dex
+    private int codeOff;
 }

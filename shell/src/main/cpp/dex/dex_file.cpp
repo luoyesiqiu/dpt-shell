@@ -53,6 +53,8 @@ size_t dpt::DexFileUtils::readMethods(uint8_t *data, dpt::dex::ClassDataMethod *
     size_t read = 0;
     uint32_t methodIndexDelta = 0;
     for (uint64_t i = 0; i < count; ++i) {
+        size_t entryStart = read;
+
         uint64_t methodIndex = 0;
         read += readUleb128(data + read,&methodIndex);
         methodIndexDelta += methodIndex;
@@ -64,8 +66,11 @@ size_t dpt::DexFileUtils::readMethods(uint8_t *data, dpt::dex::ClassDataMethod *
         read += readUleb128(data + read,&codeOff);
 
         method[i].method_idx_delta_ = methodIndexDelta;
+        method[i].method_idx_diff_ = methodIndex;
         method[i].access_flags_ = accessFlags;
         method[i].code_off_ = codeOff;
+        method[i].method_ptr_ = data + entryStart;
+        method[i].method_len_ = static_cast<uint32_t>(read - entryStart);
     }
 
     return read;

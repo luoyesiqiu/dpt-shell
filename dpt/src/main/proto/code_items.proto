@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package dpt;
+
+option java_package = "com.luoye.dpt.proto";
+option java_outer_classname = "CodeItemsProto";
+
+// Serialized into assets/OoooooOooo inside the protected package.
+message CodeItemStore {
+  // Format version, see Const.MULTI_DEX_CODE_VERSION.
+  uint32 version = 1;
+  repeated DexCode dexes = 2;
+}
+
+message DexCode {
+  // 0-based dex index: classes.dex = 0, classes2.dex = 1, ...
+  uint32 dex_no = 1;
+  repeated MethodCode methods = 2;
+}
+
+message MethodCode {
+  // Index into the dex method_ids table.
+  uint32 method_id = 1;
+  // Original code_item offset in the dex.
+  uint32 code_off = 2;
+}

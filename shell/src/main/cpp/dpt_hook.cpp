@@ -4,12 +4,13 @@
 
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <string>
 #include <cstring>
 #include <sys/system_properties.h>
 #include <unistd.h>
-#include "dex/CodeItem.h"
+#include "dex/CodeItemStore.h"
 #include "common/dpt_string.h"
 #include "dpt_hook.h"
 #include "dpt_risk.h"
@@ -18,8 +19,12 @@
 
 using namespace dpt;
 
-extern std::unordered_map<int, std::vector<data::CodeItem*>*> dexMap;
+extern data::CodeItemStore g_codeItemStore;
 std::map<int,uint8_t *> dexMemMap;
+static pthread_mutex_t g_patch_method_mutex = PTHREAD_MUTEX_INITIALIZER;
+// Key is ((uint64_t)dexIndex << 32) | methodIdx. Prevents decrypting twice when
+// the same dex method is defined by more than one class loader.
+static std::unordered_set<uint64_t> g_patchedMethods;
 int g_sdkLevel = 0;
 extern ShellConfig g_shell_config;
 
@@ -128,59 +133,162 @@ void change_dex_protective(uint8_t * begin,int dexSize,int dexIndex){
     }
 }
 
+static constexpr uint32_t kCodeItemHeaderSize = 16;
+static constexpr uint32_t kAccNative = 0x100;
+
+static uint32_t minUleb128Length(uint32_t value) {
+    uint32_t len = 1;
+    while (value >= 0x80) {
+        value >>= 7;
+        len++;
+    }
+    return len;
+}
+
+// Write value as a fixed-width uleb128 of len bytes.
+static bool writeUleb128Fixed(uint8_t *ptr, uint32_t len, uint32_t value) {
+    if (ptr == nullptr || len == 0 || len > 5) {
+        return false;
+    }
+    if (len < 5 && (value >> (7 * len)) != 0) {
+        return false;
+    }
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t b = static_cast<uint8_t>((value >> (7 * i)) & 0x7f);
+        if (i < len - 1) {
+            b |= 0x80;
+        }
+        ptr[i] = b;
+    }
+    return true;
+}
+
+// Encode one encoded_method (method_idx_diff, access_flags, code_off) into
+// exactly regionLen bytes using padded uleb128 fields, so the class_data_item
+// layout does not shift.
+static bool encodeMethodEntry(uint32_t idxDiff,
+                              uint32_t accessFlags,
+                              uint32_t codeOff,
+                              uint32_t regionLen,
+                              uint8_t *out) {
+    if (out == nullptr || regionLen == 0 || regionLen > 15) {
+        return false;
+    }
+    uint32_t wDiff = minUleb128Length(idxDiff);
+    uint32_t wFlags = minUleb128Length(accessFlags);
+    uint32_t wCode = minUleb128Length(codeOff);
+    uint32_t minTotal = wDiff + wFlags + wCode;
+    if (minTotal > regionLen) {
+        return false;
+    }
+    uint32_t extra = regionLen - minTotal;
+    while (extra > 0 && wDiff < 5) {
+        wDiff++;
+        extra--;
+    }
+    while (extra > 0 && wFlags < 5) {
+        wFlags++;
+        extra--;
+    }
+    while (extra > 0 && wCode < 5) {
+        wCode++;
+        extra--;
+    }
+    if (extra != 0) {
+        return false;
+    }
+    if (!writeUleb128Fixed(out, wDiff, idxDiff)) {
+        return false;
+    }
+    if (!writeUleb128Fixed(out + wDiff, wFlags, accessFlags)) {
+        return false;
+    }
+    return writeUleb128Fixed(out + wDiff + wFlags, wCode, codeOff);
+}
+
 DPT_ENCRYPT
 ALWAYS_INLINE
 void patchMethod(uint8_t *begin,
-                             __unused const char *location,
-                             uint32_t dexSize,
-                             int dexIndex,
-                             uint32_t methodIdx,
-                             uint32_t codeOff) {
+                 __unused const char *location,
+                 uint32_t dexSize,
+                 int dexIndex,
+                 const dex::ClassDataMethod &method) {
 
-    auto dexIt = dexMap.find(dexIndex);
-    if (LIKELY(dexIt != dexMap.end())) {
-        auto dexMemIt = dexMemMap.find(dexIndex);
-        if(UNLIKELY(dexMemIt == dexMemMap.end())){
-            change_dex_protective(begin, dexSize, dexIndex);
-        }
-
-        auto codeItemVec = dexIt->second;
-        auto codeItem = codeItemVec->at(methodIdx);
-        if (LIKELY(codeItem != nullptr)) {
-            if(codeOff == 0) {
-                NLOG("dex: %d methodIndex: %d no need patch!",dexIndex,methodIdx);
-                return;
-            }
-
-            auto *dexCodeItem = (dex::CodeItem *)(begin + codeOff);
-
-            auto *realInsnsPtr = (uint8_t *)(dexCodeItem->insns_);
-
-            NLOG("codeItem patch, methodIndex = %d, insnsSize = %d >>> %p(0x%x)",
-                 codeItem->getMethodIdx(),
-                 codeItem->getInsnsSize(),
-                 realInsnsPtr,
-                 (unsigned int)(realInsnsPtr - begin));
-
-            const uint8_t *enc = codeItem->getInsns();
-            uint32_t sz = codeItem->getInsnsSize();
-
-            uint8_t rc4_key[sizeof(g_shell_config.aes_key) + sizeof(uint32_t)];
-            memcpy(rc4_key, g_shell_config.aes_key, sizeof(g_shell_config.aes_key));
-            uint32_t methodIndex = codeItem->getMethodIdx();
-            memcpy(rc4_key + sizeof(g_shell_config.aes_key), &methodIndex, sizeof(methodIndex));
-
-            struct rc4_state state;
-            rc4_init(&state, rc4_key, static_cast<int>(sizeof(rc4_key)));
-            rc4_crypt(&state, enc, realInsnsPtr, static_cast<int>(sz));
-        }
-        else{
-            NLOG("cannot find  methodId: %d in codeitem map, dex index: %d(%s)", methodIdx, dexIndex, location);
-        }
+    uint32_t methodIdx = method.method_idx_delta_;
+    const auto *methodMap = g_codeItemStore.findDex(static_cast<uint32_t>(dexIndex));
+    if (methodMap == nullptr) {
+        DLOGW("cannot find dex: '%s' in code item store", location);
+        return;
     }
-    else{
-        DLOGW("cannot find dex: '%s' in dex map", location);
+
+    auto methodIt = methodMap->find(methodIdx);
+    if (methodIt == methodMap->end()) {
+        // Abstract/native method or a method that was not protected.
+        return;
     }
+
+    uint32_t originalCodeOff = methodIt->second;
+    if (begin == nullptr ||
+        originalCodeOff > dexSize ||
+        dexSize - originalCodeOff < kCodeItemHeaderSize) {
+        DLOGE("invalid code_off: 0x%x, dexSize = %u, dexIndex = %d, methodIndex = %u",
+              originalCodeOff, dexSize, dexIndex, methodIdx);
+        return;
+    }
+
+    auto *dexCodeItem = (dex::CodeItem *)(begin + originalCodeOff);
+    uint64_t insnsSize = static_cast<uint64_t>(dexCodeItem->insns_size_in_code_units_) * 2;
+    if (insnsSize == 0 || insnsSize > dexSize - originalCodeOff - kCodeItemHeaderSize) {
+        DLOGE("invalid insns_size: %llu, dexSize = %u, dexIndex = %d, methodIndex = %u",
+              (unsigned long long)insnsSize, dexSize, dexIndex, methodIdx);
+        return;
+    }
+
+    uint64_t patchKey = (static_cast<uint64_t>(static_cast<uint32_t>(dexIndex)) << 32) |
+                        methodIdx;
+    pthread_mutex_lock(&g_patch_method_mutex);
+    if (g_patchedMethods.find(patchKey) != g_patchedMethods.end()) {
+        pthread_mutex_unlock(&g_patch_method_mutex);
+        return;
+    }
+
+    // The dex mapping is usually read-only, make it writable before modifying it.
+    auto dexMemIt = dexMemMap.find(dexIndex);
+    if (UNLIKELY(dexMemIt == dexMemMap.end())) {
+        change_dex_protective(begin, dexSize, dexIndex);
+    }
+
+    // Restore the original access_flags (clear ACC_NATIVE) and code_off in
+    // place. The dex marks protected methods as native with code_off = 0 so
+    // ART's dex verifier accepts them; patchClass runs before the class is
+    // defined, restoring the original method entry byte-for-byte in length.
+    uint32_t originalAccessFlags = method.access_flags_ & ~kAccNative;
+    uint8_t methodEntry[16];
+    if (method.method_ptr_ == nullptr || method.method_len_ > sizeof(methodEntry) ||
+        !encodeMethodEntry(method.method_idx_diff_, originalAccessFlags, originalCodeOff,
+                           method.method_len_, methodEntry)) {
+        pthread_mutex_unlock(&g_patch_method_mutex);
+        DLOGE("restore method entry failed, methodIndex = %u, flags = 0x%x, codeOff = 0x%x, len = %u",
+              methodIdx, originalAccessFlags, originalCodeOff, method.method_len_);
+        return;
+    }
+    memcpy(method.method_ptr_, methodEntry, method.method_len_);
+
+    auto *realInsnsPtr = (uint8_t *)(dexCodeItem->insns_);
+    NLOG("restore method entry and decrypt insns, methodIndex = %u, codeOff = 0x%x, insnsSize = %llu >>> %p",
+         methodIdx, originalCodeOff, (unsigned long long)insnsSize, realInsnsPtr);
+
+    uint8_t rc4_key[sizeof(g_shell_config.aes_key) + sizeof(uint32_t)];
+    memcpy(rc4_key, g_shell_config.aes_key, sizeof(g_shell_config.aes_key));
+    uint32_t methodIndex = methodIdx;
+    memcpy(rc4_key + sizeof(g_shell_config.aes_key), &methodIndex, sizeof(methodIndex));
+
+    struct rc4_state state;
+    rc4_init(&state, rc4_key, static_cast<int>(sizeof(rc4_key)));
+    rc4_crypt(&state, realInsnsPtr, realInsnsPtr, static_cast<int>(insnsSize));
+
+    g_patchedMethods.insert(patchKey);
+    pthread_mutex_unlock(&g_patch_method_mutex);
 }
 
 // Resolve the class descriptor string from a DexFile + ClassDef, since
@@ -306,15 +414,11 @@ DPT_ENCRYPT void patchClass(const char* descriptor,
                                                   virtual_methods_size);
 
                 for (uint64_t i = 0; i < direct_methods_size; i++) {
-                    auto method = directMethods[i];
-                    patchMethod(begin, location.c_str(), dexSize, dexIndex,
-                                method.method_idx_delta_, method.code_off_);
+                    patchMethod(begin, location.c_str(), dexSize, dexIndex, directMethods[i]);
                 }
 
                 for (uint64_t i = 0; i < virtual_methods_size; i++) {
-                    auto method = virtualMethods[i];
-                    patchMethod(begin, location.c_str(), dexSize, dexIndex,
-                                method.method_idx_delta_, method.code_off_);
+                    patchMethod(begin, location.c_str(), dexSize, dexIndex, virtualMethods[i]);
                 }
 
                 delete[] directMethods;
@@ -336,7 +440,6 @@ DPT_ENCRYPT void LoadClassV23(void* thiz,
 
         const char *descriptor = getClassDescriptor(dex_file, dex_class_def);
 
-        DLOGD("desc: %s", descriptor);
         patchClass(descriptor, dex_file, dex_class_def);
         g_originLoadClassV23(thiz, self, dex_file, dex_class_def, klass);
     }
