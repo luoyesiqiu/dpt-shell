@@ -68,10 +68,6 @@ usage: java -jar dpt.jar [option] -f <package_file>
  -x,--no-sign                Do not sign package.
 ```
 
-## 原理解析
-
-[How it works](doc/HowItWorks.zh-CN.md)
-
 ## 声明
 
 本项目未经大量测试，仅用于学习交流，不要线上使用，否则自行承担后果。
