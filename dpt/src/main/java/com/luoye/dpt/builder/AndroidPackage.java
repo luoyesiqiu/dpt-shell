@@ -690,6 +690,7 @@ public abstract class AndroidPackage {
         CountDownLatch countDownLatch = new CountDownLatch(dexFiles.size());
         AtomicInteger totalClassesCount = new AtomicInteger(0);
         AtomicInteger keepClassesCount = new AtomicInteger(0);
+        java.util.concurrent.atomic.AtomicLong totalEncryptedInsnsSize = new java.util.concurrent.atomic.AtomicLong(0);
 
         ShellConfig shellConfig = ShellConfig.getInstance();
         shellConfig.setInsnsCryptKey(deriveConfigAesKey(soKey));
@@ -757,6 +758,9 @@ public abstract class AndroidPackage {
 
                 List<Instruction> ret = DexUtils.extractAllMethods(dexFile, extractedDexFile, getPackageName(), isDumpCode());
                 instructionMap.put(dexNo, ret);
+                for (Instruction instruction : ret) {
+                    totalEncryptedInsnsSize.addAndGet(instruction.getInsnsSize());
+                }
 
                 File dexFileRightHashes = new File(dexFile.getParent(), FileUtils.getNewFileSuffix(dexFile.getName(),"dat"));
 
@@ -795,6 +799,8 @@ public abstract class AndroidPackage {
         if(isKeepClasses()) {
             LogUtils.info("Keep classes: %d, total classes: %d", keepClassesCount.get(), totalClassesCount.get());
         }
+        LogUtils.info("Total encrypted insns: %s",
+                StringUtils.formatByteSize(totalEncryptedInsnsSize.get()));
         MultiDexCodeUtils.writeMultiDexCode(dataOutputPath, instructionMap);
 
     }

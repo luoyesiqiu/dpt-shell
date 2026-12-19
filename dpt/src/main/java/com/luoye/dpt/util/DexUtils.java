@@ -416,6 +416,7 @@ public class DexUtils {
         //Here, MethodIndex corresponds to the index of the method_ids area
         instruction.setMethodIndex(method.getMethodIndex());
         instruction.setCodeOff(codeOff);
+        instruction.setInsnsSize(insnsSize);
         return instruction;
     }
 

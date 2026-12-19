@@ -24,6 +24,14 @@ public class Instruction {
         this.codeOff = codeOff;
     }
 
+    public int getInsnsSize() {
+        return insnsSize;
+    }
+
+    public void setInsnsSize(int insnsSize) {
+        this.insnsSize = insnsSize;
+    }
+
     @Override
     public String toString() {
         return "Instruction{" +
@@ -36,4 +44,6 @@ public class Instruction {
     private int methodIndex;
     //Original code_item offset in dex
     private int codeOff;
+    //Encrypted insns size in bytes
+    private int insnsSize;
 }
