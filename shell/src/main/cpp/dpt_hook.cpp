@@ -206,27 +206,104 @@ static bool encodeMethodEntry(uint32_t idxDiff,
     return writeUleb128Fixed(out + wDiff + wFlags, wCode, codeOff);
 }
 
+// Per-DexFile metadata resolved from the SDK-specific DexFile layout. ART
+// defines many classes from the same DexFile, so caching it avoids rebuilding
+// the location string and re-parsing the dex index for every class.
+struct DexFileInfo {
+    uint8_t *begin = nullptr;
+    uint64_t dexSize = 0;
+    int dexIndex = 0;
+    bool protectedDex = false;
+    std::string location;
+};
+
+struct DexFileView {
+    uint8_t *begin = nullptr;
+    uint64_t size = 0;
+    const std::string *location = nullptr;
+};
+
+static DexFileView readDexFileView(const void *dex_file) {
+    DexFileView view;
+    if (g_sdkLevel >= 35) {
+        auto *dexFileV35 = (V35::DexFile *) dex_file;
+        view.begin = (uint8_t *) dexFileV35->begin_;
+        view.size = dexFileV35->header_->file_size_;
+        view.location = &dexFileV35->location_;
+    } else if (g_sdkLevel >= __ANDROID_API_P__) {
+        auto *dexFileV28 = (V28::DexFile *) dex_file;
+        view.begin = (uint8_t *) dexFileV28->begin_;
+        view.size = dexFileV28->size_ == 0 ? dexFileV28->header_->file_size_ : dexFileV28->size_;
+        view.location = &dexFileV28->location_;
+    } else {
+        auto *dexFileV21 = (V21::DexFile *) dex_file;
+        view.begin = (uint8_t *) dexFileV21->begin_;
+        view.size = dexFileV21->size_ == 0 ? dexFileV21->header_->file_size_ : dexFileV21->size_;
+        view.location = &dexFileV21->location_;
+    }
+    return view;
+}
+
+static pthread_mutex_t g_dex_info_mutex = PTHREAD_MUTEX_INITIALIZER;
+// Entries are never freed so callers can keep using a raw pointer after the
+// lock is released. An entry is only replaced if ART reuses the same address
+// for a different dex, which does not happen during normal process lifetime.
+static std::unordered_map<const void *, DexFileInfo *> g_dexInfoCache;
+static thread_local const void *t_lastDexFile = nullptr;
+static thread_local const DexFileInfo *t_lastDexInfo = nullptr;
+
+static bool matchesDexFileView(const DexFileInfo *info, const DexFileView &view) {
+    return info->begin == view.begin &&
+           info->dexSize == view.size &&
+           info->location == *view.location;
+}
+
+static const DexFileInfo *getDexFileInfo(const void *dex_file) {
+    const DexFileView view = readDexFileView(dex_file);
+
+    // Consecutive DefineClass calls on one thread usually target the same dex.
+    if (t_lastDexFile == dex_file && t_lastDexInfo != nullptr &&
+        matchesDexFileView(t_lastDexInfo, view)) {
+        return t_lastDexInfo;
+    }
+
+    DexFileInfo *info = nullptr;
+    pthread_mutex_lock(&g_dex_info_mutex);
+    auto it = g_dexInfoCache.find(dex_file);
+    if (it != g_dexInfoCache.end() && matchesDexFileView(it->second, view)) {
+        info = it->second;
+    } else {
+        info = new DexFileInfo();
+        info->begin = view.begin;
+        info->dexSize = view.size;
+        info->location = *view.location;
+        info->protectedDex = info->location.rfind(DEXES_ZIP_NAME) != std::string::npos;
+        info->dexIndex = info->protectedDex ? parse_dex_number(info->location) : 0;
+        g_dexInfoCache[dex_file] = info;
+    }
+    pthread_mutex_unlock(&g_dex_info_mutex);
+
+    t_lastDexFile = dex_file;
+    t_lastDexInfo = info;
+    return info;
+}
+
 DPT_ENCRYPT
 ALWAYS_INLINE
-void patchMethod(uint8_t *begin,
-                 __unused const char *location,
-                 uint32_t dexSize,
-                 int dexIndex,
+void patchMethod(const DexFileInfo *dexInfo,
+                 const data::CodeItemStore::MethodCodeMap &methodMap,
                  const dex::ClassDataMethod &method) {
 
     uint32_t methodIdx = method.method_idx_delta_;
-    const auto *methodMap = g_codeItemStore.findDex(static_cast<uint32_t>(dexIndex));
-    if (methodMap == nullptr) {
-        DLOGW("cannot find dex: '%s' in code item store", location);
-        return;
-    }
-
-    auto methodIt = methodMap->find(methodIdx);
-    if (methodIt == methodMap->end()) {
+    auto methodIt = methodMap.find(methodIdx);
+    if (methodIt == methodMap.end()) {
         // Abstract/native method or a method that was not protected.
         return;
     }
 
+    uint8_t *begin = dexInfo->begin;
+    uint32_t dexSize = static_cast<uint32_t>(dexInfo->dexSize);
+    int dexIndex = dexInfo->dexIndex;
     uint32_t originalCodeOff = methodIt->second;
     if (begin == nullptr ||
         originalCodeOff > dexSize ||
@@ -354,80 +431,82 @@ DPT_ENCRYPT void patchClass(const char* descriptor,
 
     }
 
-    if(LIKELY(dex_file != nullptr)){
-        std::string location;
-        uint8_t *begin = nullptr;
-        uint64_t dexSize = 0;
-        if(g_sdkLevel >= 35) {
-            auto* dexFileV35 = (V35::DexFile *)dex_file;
-            location = dexFileV35->location_;
-            begin = (uint8_t *)dexFileV35->begin_;
-            dexSize = dexFileV35->header_->file_size_;
+    if(UNLIKELY(dex_file == nullptr) || dex_class_def == nullptr){
+        return;
+    }
+
+    const DexFileInfo *dexInfo = getDexFileInfo(dex_file);
+    if(!dexInfo->protectedDex){
+        return;
+    }
+
+    const auto *methodMap = g_codeItemStore.findDex(static_cast<uint32_t>(dexInfo->dexIndex));
+    if (methodMap == nullptr) {
+        DLOGW("cannot find dex: '%s' in code item store", dexInfo->location.c_str());
+        return;
+    }
+
+    uint8_t *begin = dexInfo->begin;
+    auto* class_def = (dex::ClassDef *)dex_class_def;
+    NLOG("class_desc = '%s', class_idx_ = 0x%x, class data off = 0x%x",descriptor,class_def->class_idx_,class_def->class_data_off_);
+
+    if(LIKELY(class_def->class_data_off_ != 0)) {
+        size_t read = 0;
+        auto *class_data = (uint8_t *) (begin + class_def->class_data_off_);
+
+        uint64_t static_fields_size = 0;
+        read += DexFileUtils::readUleb128(class_data, &static_fields_size);
+
+        uint64_t instance_fields_size = 0;
+        read += DexFileUtils::readUleb128(class_data + read, &instance_fields_size);
+
+        uint64_t direct_methods_size = 0;
+        read += DexFileUtils::readUleb128(class_data + read, &direct_methods_size);
+
+        uint64_t virtual_methods_size = 0;
+        read += DexFileUtils::readUleb128(class_data + read, &virtual_methods_size);
+
+        // staticFields
+        read += DexFileUtils::getFieldsSize(class_data + read, static_fields_size);
+
+        // instanceFields
+        read += DexFileUtils::getFieldsSize(class_data + read, instance_fields_size);
+
+        // Most classes fit into the stack buffers; larger ones fall back to the heap.
+        constexpr uint64_t kStackMethodCount = 64;
+        dex::ClassDataMethod directStack[kStackMethodCount];
+        dex::ClassDataMethod virtualStack[kStackMethodCount];
+        std::vector<dex::ClassDataMethod> directHeap;
+        std::vector<dex::ClassDataMethod> virtualHeap;
+
+        dex::ClassDataMethod *directMethods = directStack;
+        if (UNLIKELY(direct_methods_size > kStackMethodCount)) {
+            directHeap.resize(static_cast<size_t>(direct_methods_size));
+            directMethods = directHeap.data();
         }
-        else if(g_sdkLevel >= __ANDROID_API_P__){
-            auto* dexFileV28 = (V28::DexFile *)dex_file;
-            location = dexFileV28->location_;
-            begin = (uint8_t *)dexFileV28->begin_;
-            dexSize = dexFileV28->size_ == 0 ? dexFileV28->header_->file_size_ : dexFileV28->size_;
-        }
-        else {
-            auto* dexFileV21 = (V21::DexFile *)dex_file;
-            location = dexFileV21->location_;
-            begin = (uint8_t *)dexFileV21->begin_;
-            dexSize = dexFileV21->size_ == 0 ? dexFileV21->header_->file_size_ : dexFileV21->size_;
+
+        dex::ClassDataMethod *virtualMethods = virtualStack;
+        if (UNLIKELY(virtual_methods_size > kStackMethodCount)) {
+            virtualHeap.resize(static_cast<size_t>(virtual_methods_size));
+            virtualMethods = virtualHeap.data();
         }
 
-        if(location.rfind(DEXES_ZIP_NAME) != std::string::npos && dex_class_def){
-            int dexIndex = parse_dex_number(location);
+        read += DexFileUtils::readMethods(class_data + read, directMethods,
+                                          direct_methods_size);
 
-            auto* class_def = (dex::ClassDef *)dex_class_def;
-            NLOG("class_desc = '%s', class_idx_ = 0x%x, class data off = 0x%x",descriptor,class_def->class_idx_,class_def->class_data_off_);
+        read += DexFileUtils::readMethods(class_data + read, virtualMethods,
+                                          virtual_methods_size);
 
-            if(LIKELY(class_def->class_data_off_ != 0)) {
-                size_t read = 0;
-                auto *class_data = (uint8_t *) ((uint8_t *) begin + class_def->class_data_off_);
-
-                uint64_t static_fields_size = 0;
-                read += DexFileUtils::readUleb128(class_data, &static_fields_size);
-
-                uint64_t instance_fields_size = 0;
-                read += DexFileUtils::readUleb128(class_data + read, &instance_fields_size);
-
-                uint64_t direct_methods_size = 0;
-                read += DexFileUtils::readUleb128(class_data + read, &direct_methods_size);
-
-                uint64_t virtual_methods_size = 0;
-                read += DexFileUtils::readUleb128(class_data + read, &virtual_methods_size);
-
-                // staticFields
-                read += DexFileUtils::getFieldsSize(class_data + read, static_fields_size);
-
-                // instanceFields
-                read += DexFileUtils::getFieldsSize(class_data + read, instance_fields_size);
-
-                auto *directMethods = new dex::ClassDataMethod[direct_methods_size];
-                read += DexFileUtils::readMethods(class_data + read, directMethods,
-                                                  direct_methods_size);
-
-                auto *virtualMethods = new dex::ClassDataMethod[virtual_methods_size];
-                read += DexFileUtils::readMethods(class_data + read, virtualMethods,
-                                                  virtual_methods_size);
-
-                for (uint64_t i = 0; i < direct_methods_size; i++) {
-                    patchMethod(begin, location.c_str(), dexSize, dexIndex, directMethods[i]);
-                }
-
-                for (uint64_t i = 0; i < virtual_methods_size; i++) {
-                    patchMethod(begin, location.c_str(), dexSize, dexIndex, virtualMethods[i]);
-                }
-
-                delete[] directMethods;
-                delete[] virtualMethods;
-            }
-            else {
-                NLOG("class_def->class_data_off_ is zero");
-            }
+        for (uint64_t i = 0; i < direct_methods_size; i++) {
+            patchMethod(dexInfo, *methodMap, directMethods[i]);
         }
+
+        for (uint64_t i = 0; i < virtual_methods_size; i++) {
+            patchMethod(dexInfo, *methodMap, virtualMethods[i]);
+        }
+    }
+    else {
+        NLOG("class_def->class_data_off_ is zero");
     }
 }
 
