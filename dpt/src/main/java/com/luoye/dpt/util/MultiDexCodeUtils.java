@@ -35,10 +35,15 @@ public class MultiDexCodeUtils {
             DexCode.Builder dexCode = DexCode.newBuilder()
                     .setDexNo(entry.getKey());
             for (Instruction ins : insns) {
-                dexCode.addMethods(MethodCode.newBuilder()
+                MethodCode.Builder methodBuilder = MethodCode.newBuilder()
                         .setMethodId(ins.getMethodIndex())
-                        .setCodeOff(ins.getCodeOff())
-                        .build());
+                        .setCodeOff(ins.getCodeOff());
+                byte[] encryptedInsns = ins.getEncryptedInsns();
+                if (encryptedInsns != null && encryptedInsns.length > 0) {
+                    methodBuilder.setEncryptedInsns(
+                            com.google.protobuf.ByteString.copyFrom(encryptedInsns));
+                }
+                dexCode.addMethods(methodBuilder.build());
             }
             store.addDexes(dexCode.build());
         }
@@ -54,6 +59,9 @@ public class MultiDexCodeUtils {
                 Instruction instruction = new Instruction();
                 instruction.setMethodIndex(method.getMethodId());
                 instruction.setCodeOff(method.getCodeOff());
+                if (!method.getEncryptedInsns().isEmpty()) {
+                    instruction.setEncryptedInsns(method.getEncryptedInsns().toByteArray());
+                }
                 instructions.add(instruction);
             }
             result.put(dexCode.getDexNo(), instructions);

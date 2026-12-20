@@ -63,7 +63,7 @@ public class Const {
 
     public static final String ROOT_OF_OUT_DIR = System.getProperty("java.io.tmpdir");
 
-    public static final int MULTI_DEX_CODE_VERSION = 3;
+    public static final int MULTI_DEX_CODE_VERSION = 4;
 
     /** Dedicated section in the shell library that stores the per-build key. */
     public static final String KEY_DATA_SECTION_NAME = ".dpt.data";

@@ -16,12 +16,20 @@ namespace dpt {
          * Runtime view of the protobuf CodeItemStore payload
          * (see dpt/src/main/proto/code_items.proto).
          *
-         * Only method_id -> code_off is stored. The method insns remain
-         * encrypted in place in the dex file.
+         * For normal methods the encrypted insns stay in place in the dex.
+         * Constructors and interface methods cannot be marked native, so their
+         * dex insns are replaced with nop and the encrypted original insns are
+         * stored in the payload.
          */
         class CodeItemStore {
         public:
-            using MethodCodeMap = std::unordered_map<uint32_t, uint32_t>;
+            struct MethodCode {
+                uint32_t code_off = 0;
+                const uint8_t *encrypted_insns = nullptr;
+                size_t encrypted_insns_size = 0;
+            };
+
+            using MethodCodeMap = std::unordered_map<uint32_t, MethodCode>;
 
             bool parse(const uint8_t *data, size_t size);
 

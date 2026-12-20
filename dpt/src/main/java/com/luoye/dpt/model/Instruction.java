@@ -1,8 +1,10 @@
 package com.luoye.dpt.model;
 
 /**
- * Metadata of a protected method. The insns are stored encrypted in place
- * inside the dex, only the method id and original code_item offset are kept.
+ * Metadata of a protected method. For normal methods the insns are stored
+ * encrypted in place inside the dex; constructors and interface methods cannot
+ * be marked native, so their dex insns are replaced with nop and the encrypted
+ * original insns are carried in this metadata instead.
  *
  * @author luoyesiqiu
  */
@@ -32,6 +34,14 @@ public class Instruction {
         this.insnsSize = insnsSize;
     }
 
+    public byte[] getEncryptedInsns() {
+        return encryptedInsns;
+    }
+
+    public void setEncryptedInsns(byte[] encryptedInsns) {
+        this.encryptedInsns = encryptedInsns;
+    }
+
     @Override
     public String toString() {
         return "Instruction{" +
@@ -46,4 +56,6 @@ public class Instruction {
     private int codeOff;
     //Encrypted insns size in bytes
     private int insnsSize;
+    //Encrypted original insns for constructors and interface methods whose dex insns are nop
+    private byte[] encryptedInsns;
 }

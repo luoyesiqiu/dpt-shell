@@ -16,6 +16,26 @@ import java.util.Map;
 public class ClassDataUtils {
 
     public static final int ACC_NATIVE = 0x100;
+    public static final int ACC_INTERFACE = 0x200;
+
+    /**
+     * ART's dex verifier requires constructors (both {@code <init>} and
+     * {@code <clinit>}) to have code and must not be marked native or abstract,
+     * so they cannot be extracted and marked native.
+     */
+    public static boolean isConstructorName(String methodName) {
+        return "<init>".equals(methodName) || "<clinit>".equals(methodName);
+    }
+
+    /**
+     * Whether a method must not be marked native with code_off = 0.
+     * Constructors cannot be native, and interface methods without code must
+     * be public and abstract, so concrete interface methods cannot be marked
+     * native either.
+     */
+    public static boolean mustKeepCode(String methodName, int classAccessFlags) {
+        return isConstructorName(methodName) || (classAccessFlags & ACC_INTERFACE) != 0;
+    }
 
     /**
      * Location and decoded values of one encoded_method entry.

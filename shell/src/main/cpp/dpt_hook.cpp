@@ -304,7 +304,8 @@ void patchMethod(const DexFileInfo *dexInfo,
     uint8_t *begin = dexInfo->begin;
     uint32_t dexSize = static_cast<uint32_t>(dexInfo->dexSize);
     int dexIndex = dexInfo->dexIndex;
-    uint32_t originalCodeOff = methodIt->second;
+    const auto &methodCode = methodIt->second;
+    uint32_t originalCodeOff = methodCode.code_off;
     if (begin == nullptr ||
         originalCodeOff > dexSize ||
         dexSize - originalCodeOff < kCodeItemHeaderSize) {
@@ -336,20 +337,21 @@ void patchMethod(const DexFileInfo *dexInfo,
     }
 
     // Restore the original access_flags (clear ACC_NATIVE) and code_off in
-    // place. The dex marks protected methods as native with code_off = 0 so
-    // ART's dex verifier accepts them; patchClass runs before the class is
-    // defined, restoring the original method entry byte-for-byte in length.
-    uint32_t originalAccessFlags = method.access_flags_ & ~kAccNative;
-    uint8_t methodEntry[16];
-    if (method.method_ptr_ == nullptr || method.method_len_ > sizeof(methodEntry) ||
-        !encodeMethodEntry(method.method_idx_diff_, originalAccessFlags, originalCodeOff,
-                           method.method_len_, methodEntry)) {
-        pthread_mutex_unlock(&g_patch_method_mutex);
-        DLOGE("restore method entry failed, methodIndex = %u, flags = 0x%x, codeOff = 0x%x, len = %u",
-              methodIdx, originalAccessFlags, originalCodeOff, method.method_len_);
-        return;
+    // place for normal methods. Constructors and interface methods are not
+    // marked native and keep their original entry untouched.
+    if ((method.access_flags_ & kAccNative) != 0) {
+        uint32_t originalAccessFlags = method.access_flags_ & ~kAccNative;
+        uint8_t methodEntry[16];
+        if (method.method_ptr_ == nullptr || method.method_len_ > sizeof(methodEntry) ||
+            !encodeMethodEntry(method.method_idx_diff_, originalAccessFlags, originalCodeOff,
+                               method.method_len_, methodEntry)) {
+            pthread_mutex_unlock(&g_patch_method_mutex);
+            DLOGE("restore method entry failed, methodIndex = %u, flags = 0x%x, codeOff = 0x%x, len = %u",
+                  methodIdx, originalAccessFlags, originalCodeOff, method.method_len_);
+            return;
+        }
+        memcpy(method.method_ptr_, methodEntry, method.method_len_);
     }
-    memcpy(method.method_ptr_, methodEntry, method.method_len_);
 
     auto *realInsnsPtr = (uint8_t *)(dexCodeItem->insns_);
     NLOG("restore method entry and decrypt insns, methodIndex = %u, codeOff = 0x%x, insnsSize = %llu >>> %p",
@@ -362,7 +364,20 @@ void patchMethod(const DexFileInfo *dexInfo,
 
     struct rc4_state state;
     rc4_init(&state, rc4_key, static_cast<int>(sizeof(rc4_key)));
-    rc4_crypt(&state, realInsnsPtr, realInsnsPtr, static_cast<int>(insnsSize));
+    if (methodCode.encrypted_insns != nullptr && methodCode.encrypted_insns_size > 0) {
+        // Constructors and interface methods carry the encrypted original
+        // insns in metadata because the dex code item was replaced with nop.
+        if (methodCode.encrypted_insns_size != insnsSize) {
+            pthread_mutex_unlock(&g_patch_method_mutex);
+            DLOGE("encrypted insns size mismatch, methodIndex = %u, expected = %llu, actual = %llu",
+                  methodIdx, (unsigned long long)insnsSize,
+                  (unsigned long long)methodCode.encrypted_insns_size);
+            return;
+        }
+        rc4_crypt(&state, methodCode.encrypted_insns, realInsnsPtr, static_cast<int>(insnsSize));
+    } else {
+        rc4_crypt(&state, realInsnsPtr, realInsnsPtr, static_cast<int>(insnsSize));
+    }
 
     g_patchedMethods.insert(patchKey);
     pthread_mutex_unlock(&g_patch_method_mutex);

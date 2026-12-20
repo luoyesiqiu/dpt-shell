@@ -300,11 +300,18 @@ public class DexUtils {
                         continue;
                     }
 
+                    String methodName = dex.strings().get(
+                            dex.methodIds().get(method.getMethodIndex()).getNameIndex());
+                    // Constructors and interface methods must keep code; their
+                    // entries stay untouched and their insns are replaced with nop.
+                    boolean keepCode = ClassDataUtils.mustKeepCode(
+                            methodName, classDef.getAccessFlags());
+
                     ClassDataUtils.MethodSlot slot = methodSlots.get(method.getMethodIndex());
                     if (method.getCodeOffset() != 0 && slot == null) {
                         throw new DexException("cannot find method slot for method " + method.getMethodIndex());
                     }
-                    if (slot != null && method.getCodeOffset() != 0) {
+                    if (!keepCode && slot != null && method.getCodeOffset() != 0) {
                         int nativeFlags = slot.getAccessFlags() | ClassDataUtils.ACC_NATIVE;
                         if (!ClassDataUtils.canEncodeMethodEntry(slot.getMethodIdxDiff(), nativeFlags, 0,
                                 slot.getEntryLength())) {
@@ -314,16 +321,18 @@ public class DexUtils {
                         }
                     }
 
-                    Instruction instruction = extractMethod(dex, randomAccessFile, classDef, method);
+                    Instruction instruction = extractMethod(dex, randomAccessFile, classDef, method, keepCode);
                     if(instruction != null) {
                         instructionList.add(instruction);
                         putToJSON(classJSONArray, instruction);
 
-                        int nativeFlags = slot.getAccessFlags() | ClassDataUtils.ACC_NATIVE;
-                        byte[] nativeEntry = ClassDataUtils.encodeMethodEntry(
-                                slot.getMethodIdxDiff(), nativeFlags, 0, slot.getEntryLength());
-                        randomAccessFile.seek(slot.getEntryOffset());
-                        randomAccessFile.write(nativeEntry);
+                        if (!keepCode) {
+                            int nativeFlags = slot.getAccessFlags() | ClassDataUtils.ACC_NATIVE;
+                            byte[] nativeEntry = ClassDataUtils.encodeMethodEntry(
+                                    slot.getMethodIdxDiff(), nativeFlags, 0, slot.getEntryLength());
+                            randomAccessFile.seek(slot.getEntryOffset());
+                            randomAccessFile.write(nativeEntry);
+                        }
                     }
                 }
 
@@ -372,7 +381,8 @@ public class DexUtils {
     private static Instruction extractMethod(Dex dex,
                                              RandomAccessFile outRandomAccessFile,
                                              ClassDef classDef,
-                                             ClassData.Method method) throws Exception {
+                                             ClassData.Method method,
+                                             boolean keepCode) throws Exception {
 
         String returnTypeName = dex.typeNames().get(dex.protoIds().get(dex.methodIds().get(method.getMethodIndex()).getProtoIndex()).getReturnTypeIndex());
         String methodName = dex.strings().get(dex.methodIds().get(method.getMethodIndex()).getNameIndex());
@@ -408,15 +418,24 @@ public class DexUtils {
         if (encrypted == null || encrypted.length != byteCode.length) {
             throw new IllegalStateException("rc4 encrypt insns failed");
         }
-        // The encrypted insns stay at their original location in the dex.
-        outRandomAccessFile.seek(insnsOffset);
-        outRandomAccessFile.write(encrypted);
-
         Instruction instruction = new Instruction();
         //Here, MethodIndex corresponds to the index of the method_ids area
         instruction.setMethodIndex(method.getMethodIndex());
         instruction.setCodeOff(codeOff);
         instruction.setInsnsSize(insnsSize);
+
+        outRandomAccessFile.seek(insnsOffset);
+        if (keepCode) {
+            // Constructors and interface methods must not be marked native, so
+            // keep the entry intact, store the encrypted insns in metadata, and
+            // fill the dex code item with nop. The runtime restores the
+            // original insns in patchClass.
+            instruction.setEncryptedInsns(encrypted);
+            outRandomAccessFile.write(new byte[insnsSize]);
+        } else {
+            // The encrypted insns stay at their original location in the dex.
+            outRandomAccessFile.write(encrypted);
+        }
         return instruction;
     }
 

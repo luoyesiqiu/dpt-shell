@@ -24,8 +24,8 @@ public class MultiDexCodeUtilsTest {
     @Test
     public void testMakeAndParseRoundTrip() throws Exception {
         Map<Integer, List<Instruction>> input = new HashMap<>();
-        input.put(1, Arrays.asList(instruction(7, 0x2000), instruction(0, 0x100)));
-        input.put(0, Arrays.asList(instruction(3, 0x1234)));
+        input.put(1, Arrays.asList(instruction(7, 0x2000, null), instruction(0, 0x100, null)));
+        input.put(0, Arrays.asList(instruction(3, 0x1234, new byte[]{1, 2, 3, 4})));
 
         CodeItemStore store = MultiDexCodeUtils.makeMultiDexCode(input);
         Assert.assertEquals(Const.MULTI_DEX_CODE_VERSION, store.getVersion());
@@ -42,19 +42,29 @@ public class MultiDexCodeUtilsTest {
         Assert.assertEquals(1, dex0.size());
         Assert.assertEquals(3, dex0.get(0).getMethodIndex());
         Assert.assertEquals(0x1234, dex0.get(0).getCodeOff());
+        Assert.assertArrayEquals(new byte[]{1, 2, 3, 4}, dex0.get(0).getEncryptedInsns());
 
         List<Instruction> dex1 = parsed.get(1);
         Assert.assertEquals(2, dex1.size());
         Assert.assertEquals(7, dex1.get(0).getMethodIndex());
         Assert.assertEquals(0x2000, dex1.get(0).getCodeOff());
+        Assert.assertNull(dex1.get(0).getEncryptedInsns());
         Assert.assertEquals(0, dex1.get(1).getMethodIndex());
         Assert.assertEquals(0x100, dex1.get(1).getCodeOff());
+        Assert.assertNull(dex1.get(1).getEncryptedInsns());
+    }
+
+    @Test
+    public void testDescriptorHasEncryptedInsnsField() {
+        Assert.assertNotNull(
+                com.luoye.dpt.proto.CodeItemsProto.MethodCode.getDescriptor()
+                        .findFieldByName("encrypted_insns"));
     }
 
     @Test
     public void testProtoFields() {
         Map<Integer, List<Instruction>> input = new HashMap<>();
-        input.put(2, new ArrayList<>(Arrays.asList(instruction(42, 0x3000))));
+        input.put(2, new ArrayList<>(Arrays.asList(instruction(42, 0x3000, null))));
 
         CodeItemStore store = MultiDexCodeUtils.makeMultiDexCode(input);
         DexCode dexCode = store.getDexes(0);
@@ -65,10 +75,11 @@ public class MultiDexCodeUtilsTest {
         Assert.assertEquals(0x3000, method.getCodeOff());
     }
 
-    private static Instruction instruction(int methodIndex, int codeOff) {
+    private static Instruction instruction(int methodIndex, int codeOff, byte[] encryptedInsns) {
         Instruction instruction = new Instruction();
         instruction.setMethodIndex(methodIndex);
         instruction.setCodeOff(codeOff);
+        instruction.setEncryptedInsns(encryptedInsns);
         return instruction;
     }
 }

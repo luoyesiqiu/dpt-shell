@@ -1721,6 +1721,17 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
      * @return The codeOff.
      */
     int getCodeOff();
+
+    /**
+     * <pre>
+     * Encrypted original insns for constructors, whose dex insns are replaced
+     * with nop. Empty means the encrypted insns stay in place in the dex.
+     * </pre>
+     *
+     * <code>bytes encrypted_insns = 3;</code>
+     * @return The encryptedInsns.
+     */
+    com.google.protobuf.ByteString getEncryptedInsns();
   }
   /**
    * Protobuf type {@code dpt.MethodCode}
@@ -1789,6 +1800,22 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
       return codeOff_;
     }
 
+    public static final int ENCRYPTED_INSNS_FIELD_NUMBER = 3;
+    private com.google.protobuf.ByteString encryptedInsns_ = com.google.protobuf.ByteString.EMPTY;
+    /**
+     * <pre>
+     * Encrypted original insns for constructors, whose dex insns are replaced
+     * with nop. Empty means the encrypted insns stay in place in the dex.
+     * </pre>
+     *
+     * <code>bytes encrypted_insns = 3;</code>
+     * @return The encryptedInsns.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString getEncryptedInsns() {
+      return encryptedInsns_;
+    }
+
     private byte memoizedIsInitialized = -1;
     @java.lang.Override
     public final boolean isInitialized() {
@@ -1809,6 +1836,9 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
       if (codeOff_ != 0) {
         output.writeUInt32(2, codeOff_);
       }
+      if (!encryptedInsns_.isEmpty()) {
+        output.writeBytes(3, encryptedInsns_);
+      }
       getUnknownFields().writeTo(output);
     }
 
@@ -1825,6 +1855,10 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
       if (codeOff_ != 0) {
         size += com.google.protobuf.CodedOutputStream
           .computeUInt32Size(2, codeOff_);
+      }
+      if (!encryptedInsns_.isEmpty()) {
+        size += com.google.protobuf.CodedOutputStream
+          .computeBytesSize(3, encryptedInsns_);
       }
       size += getUnknownFields().getSerializedSize();
       memoizedSize = size;
@@ -1845,6 +1879,8 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
           != other.getMethodId()) return false;
       if (getCodeOff()
           != other.getCodeOff()) return false;
+      if (!getEncryptedInsns()
+          .equals(other.getEncryptedInsns())) return false;
       if (!getUnknownFields().equals(other.getUnknownFields())) return false;
       return true;
     }
@@ -1860,6 +1896,8 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
       hash = (53 * hash) + getMethodId();
       hash = (37 * hash) + CODE_OFF_FIELD_NUMBER;
       hash = (53 * hash) + getCodeOff();
+      hash = (37 * hash) + ENCRYPTED_INSNS_FIELD_NUMBER;
+      hash = (53 * hash) + getEncryptedInsns().hashCode();
       hash = (29 * hash) + getUnknownFields().hashCode();
       memoizedHashCode = hash;
       return hash;
@@ -1993,6 +2031,7 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
         bitField0_ = 0;
         methodId_ = 0;
         codeOff_ = 0;
+        encryptedInsns_ = com.google.protobuf.ByteString.EMPTY;
         return this;
       }
 
@@ -2032,6 +2071,9 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
         if (((from_bitField0_ & 0x00000002) != 0)) {
           result.codeOff_ = codeOff_;
         }
+        if (((from_bitField0_ & 0x00000004) != 0)) {
+          result.encryptedInsns_ = encryptedInsns_;
+        }
       }
 
       @java.lang.Override
@@ -2051,6 +2093,9 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
         }
         if (other.getCodeOff() != 0) {
           setCodeOff(other.getCodeOff());
+        }
+        if (!other.getEncryptedInsns().isEmpty()) {
+          setEncryptedInsns(other.getEncryptedInsns());
         }
         this.mergeUnknownFields(other.getUnknownFields());
         onChanged();
@@ -2088,6 +2133,11 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
                 bitField0_ |= 0x00000002;
                 break;
               } // case 16
+              case 26: {
+                encryptedInsns_ = input.readBytes();
+                bitField0_ |= 0x00000004;
+                break;
+              } // case 26
               default: {
                 if (!super.parseUnknownField(input, extensionRegistry, tag)) {
                   done = true; // was an endgroup tag
@@ -2193,6 +2243,53 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
         return this;
       }
 
+      private com.google.protobuf.ByteString encryptedInsns_ = com.google.protobuf.ByteString.EMPTY;
+      /**
+       * <pre>
+       * Encrypted original insns for constructors, whose dex insns are replaced
+       * with nop. Empty means the encrypted insns stay in place in the dex.
+       * </pre>
+       *
+       * <code>bytes encrypted_insns = 3;</code>
+       * @return The encryptedInsns.
+       */
+      @java.lang.Override
+      public com.google.protobuf.ByteString getEncryptedInsns() {
+        return encryptedInsns_;
+      }
+      /**
+       * <pre>
+       * Encrypted original insns for constructors, whose dex insns are replaced
+       * with nop. Empty means the encrypted insns stay in place in the dex.
+       * </pre>
+       *
+       * <code>bytes encrypted_insns = 3;</code>
+       * @param value The encryptedInsns to set.
+       * @return This builder for chaining.
+       */
+      public Builder setEncryptedInsns(com.google.protobuf.ByteString value) {
+        if (value == null) { throw new NullPointerException(); }
+        encryptedInsns_ = value;
+        bitField0_ |= 0x00000004;
+        onChanged();
+        return this;
+      }
+      /**
+       * <pre>
+       * Encrypted original insns for constructors, whose dex insns are replaced
+       * with nop. Empty means the encrypted insns stay in place in the dex.
+       * </pre>
+       *
+       * <code>bytes encrypted_insns = 3;</code>
+       * @return This builder for chaining.
+       */
+      public Builder clearEncryptedInsns() {
+        bitField0_ = (bitField0_ & ~0x00000004);
+        encryptedInsns_ = getDefaultInstance().getEncryptedInsns();
+        onChanged();
+        return this;
+      }
+
       // @@protoc_insertion_point(builder_scope:dpt.MethodCode)
     }
 
@@ -2271,8 +2368,9 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
       "\n\020code_items.proto\022\003dpt\"=\n\rCodeItemStore" +
       "\022\017\n\007version\030\001 \001(\r\022\033\n\005dexes\030\002 \003(\0132\014.dpt.D" +
       "exCode\";\n\007DexCode\022\016\n\006dex_no\030\001 \001(\r\022 \n\007met" +
-      "hods\030\002 \003(\0132\017.dpt.MethodCode\"1\n\nMethodCod" +
-      "e\022\021\n\tmethod_id\030\001 \001(\r\022\020\n\010code_off\030\002 \001(\rB%" +
+      "hods\030\002 \003(\0132\017.dpt.MethodCode\"J\n\nMethodCod" +
+      "e\022\021\n\tmethod_id\030\001 \001(\r\022\020\n\010code_off\030\002 \001(\r\022\027\n\017encrypted_insns\030\003 " +
+      "\001(\014B%" +
       "\n\023com.luoye.dpt.protoB\016CodeItemsProtob\006p" +
       "roto3"
     };
@@ -2297,7 +2395,7 @@ public final class CodeItemsProto extends com.google.protobuf.GeneratedFile {
     internal_static_dpt_MethodCode_fieldAccessorTable = new
       com.google.protobuf.GeneratedMessage.FieldAccessorTable(
         internal_static_dpt_MethodCode_descriptor,
-        new java.lang.String[] { "MethodId", "CodeOff", });
+        new java.lang.String[] { "MethodId", "CodeOff", "EncryptedInsns", });
     descriptor.resolveAllFeaturesImmutable();
   }
 

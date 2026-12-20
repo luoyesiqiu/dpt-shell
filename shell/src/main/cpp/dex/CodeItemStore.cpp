@@ -103,6 +103,8 @@ namespace dpt {
                 ProtoReader reader(data, size);
                 uint32_t methodId = 0;
                 uint32_t codeOff = 0;
+                const uint8_t *encryptedInsns = nullptr;
+                size_t encryptedInsnsSize = 0;
 
                 while (!reader.atEnd()) {
                     uint32_t fieldNumber = 0;
@@ -122,13 +124,21 @@ namespace dpt {
                             return false;
                         }
                         codeOff = static_cast<uint32_t>(value);
+                    } else if (fieldNumber == 3 && wireType == 2) {
+                        if (!reader.readLengthDelimited(&encryptedInsns, &encryptedInsnsSize)) {
+                            return false;
+                        }
                     } else if (!reader.skipField(wireType)) {
                         return false;
                     }
                 }
 
                 if (codeOff != 0) {
-                    (*out)[methodId] = codeOff;
+                    CodeItemStore::MethodCode methodCode;
+                    methodCode.code_off = codeOff;
+                    methodCode.encrypted_insns = encryptedInsns;
+                    methodCode.encrypted_insns_size = encryptedInsnsSize;
+                    (*out)[methodId] = methodCode;
                 }
                 return true;
             }

@@ -23,4 +23,8 @@ message MethodCode {
   uint32 method_id = 1;
   // Original code_item offset in the dex.
   uint32 code_off = 2;
+  // Encrypted original insns for constructors and interface methods, whose dex
+  // insns are replaced with nop. Empty means the encrypted insns stay in place
+  // in the dex.
+  bytes encrypted_insns = 3;
 }
