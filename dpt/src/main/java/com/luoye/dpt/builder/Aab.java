@@ -167,7 +167,7 @@ public class Aab extends AndroidPackage {
         return false;
     }
 
-    private static void process(Aab aab) {
+    private static void process(Aab aab) throws IOException {
         File aabFile = new File(aab.getFilePath());
         byte[] encKey = KeyUtils.generateKey();
 
