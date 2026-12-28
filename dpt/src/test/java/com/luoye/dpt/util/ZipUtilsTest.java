@@ -88,41 +88,41 @@ public class ZipUtilsTest {
     @Test
     public void parentTraversalRejectedAndNothingWritten() throws Exception {
         File zip = makeZip("slip.zip",
-                new String[]{"ok.txt", "../evil.txt"},
+                new String[]{"ok.txt", "../tes.txt"},
                 new byte[][]{"ok".getBytes(StandardCharsets.UTF_8),
-                        "evil".getBytes(StandardCharsets.UTF_8)});
+                        "tes".getBytes(StandardCharsets.UTF_8)});
         File dest = new File(tmp.getRoot(), "out");
         assertUnZipRejected(zip, dest);
-        assertFalse(new File(tmp.getRoot(), "evil.txt").exists());
+        assertFalse(new File(tmp.getRoot(), "tes.txt").exists());
         // Preflight validation: even the good entry must not be extracted.
         assertFalse(new File(dest, "ok.txt").exists());
     }
 
     @Test
     public void nestedTraversalRejected() throws Exception {
-        File zip = makeZip("nested.zip", "a/../../evil.txt", "evil");
+        File zip = makeZip("nested.zip", "a/../../tes.txt", "tes");
         assertUnZipRejected(zip, new File(tmp.getRoot(), "out"));
-        assertFalse(new File(tmp.getRoot(), "evil.txt").exists());
+        assertFalse(new File(tmp.getRoot(), "tes.txt").exists());
     }
 
     @Test
     public void absolutePathRejected() throws Exception {
-        Path outside = tmp.getRoot().toPath().resolve("abs-evil.txt");
-        File zip = makeZip("abs.zip", outside.toString(), "evil");
+        Path outside = tmp.getRoot().toPath().resolve("abs-tes.txt");
+        File zip = makeZip("abs.zip", outside.toString(), "tes");
         assertUnZipRejected(zip, new File(tmp.getRoot(), "out"));
         assertFalse(Files.exists(outside));
     }
 
     @Test
     public void backslashTraversalRejected() throws Exception {
-        File zip = makeZip("backslash.zip", "..\\..\\evil.txt", "evil");
+        File zip = makeZip("backslash.zip", "..\\..\\tes.txt", "tes");
         assertUnZipRejected(zip, new File(tmp.getRoot(), "out"));
-        assertFalse(new File(tmp.getRoot(), "evil.txt").exists());
+        assertFalse(new File(tmp.getRoot(), "tes.txt").exists());
     }
 
     @Test
     public void windowsDrivePathRejected() throws Exception {
-        File zip = makeZip("drive.zip", "C:\\evil.txt", "evil");
+        File zip = makeZip("drive.zip", "C:\\tes.txt", "tes");
         assertUnZipRejected(zip, new File(tmp.getRoot(), "out"));
     }
 
@@ -145,19 +145,19 @@ public class ZipUtilsTest {
         File victim = tmp.newFolder("victim2");
         File dest = tmp.newFolder("out2");
         Files.createSymbolicLink(dest.toPath().resolve("link"), victim.toPath());
-        File zip = makeZip("link.zip", "link/evil.txt", "evil");
+        File zip = makeZip("link.zip", "link/tes.txt", "tes");
         try {
             ZipUtils.extractAPK(zip.getAbsolutePath(), dest.getAbsolutePath());
             fail("expected IOException");
         } catch (IOException expected) {
             // fail closed
         }
-        assertFalse(new File(victim, "evil.txt").exists());
+        assertFalse(new File(victim, "tes.txt").exists());
     }
 
     @Test
     public void extractApkTraversalRejected() throws Exception {
-        File zip = makeZip("slip2.zip", "../evil.txt", "evil");
+        File zip = makeZip("slip2.zip", "../tes.txt", "tes");
         File dest = tmp.newFolder("out3");
         try {
             ZipUtils.extractAPK(zip.getAbsolutePath(), dest.getAbsolutePath());
@@ -165,26 +165,26 @@ public class ZipUtilsTest {
         } catch (IOException expected) {
             // fail closed
         }
-        assertFalse(new File(tmp.getRoot(), "evil.txt").exists());
+        assertFalse(new File(tmp.getRoot(), "tes.txt").exists());
     }
 
     @Test
     public void extractFileTraversalRejectedAndNormalWorks() throws Exception {
         File zip = makeZip("single.zip",
-                new String[]{"dir/a.txt", "../evil.txt"},
+                new String[]{"dir/a.txt", "../tes.txt"},
                 new byte[][]{"a".getBytes(StandardCharsets.UTF_8),
-                        "evil".getBytes(StandardCharsets.UTF_8)});
+                        "tes".getBytes(StandardCharsets.UTF_8)});
         File dest = tmp.newFolder("out4");
         ZipUtils.extractFile(zip.getAbsolutePath(), "dir/a.txt", dest.getAbsolutePath());
         assertEquals("a", new String(Files.readAllBytes(
                 dest.toPath().resolve("dir/a.txt")), StandardCharsets.UTF_8));
         try {
-            ZipUtils.extractFile(zip.getAbsolutePath(), "../evil.txt", dest.getAbsolutePath());
+            ZipUtils.extractFile(zip.getAbsolutePath(), "../tes.txt", dest.getAbsolutePath());
             fail("expected IOException");
         } catch (IOException expected) {
             // fail closed
         }
-        assertFalse(new File(tmp.getRoot(), "evil.txt").exists());
+        assertFalse(new File(tmp.getRoot(), "tes.txt").exists());
     }
 
     @Test
