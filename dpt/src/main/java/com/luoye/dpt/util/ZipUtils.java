@@ -14,8 +14,12 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.FileNotFoundException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Enumeration;
@@ -71,6 +75,98 @@ public class ZipUtils {
     private static final Map<String, String> resConflictFiles = new HashMap<>();
     private static final HashMap<String, CompressionMethod> compressedLevelMap = new HashMap<>();
     private static final String RENAME_SUFFIX = ".renamed";
+
+    // Extraction limits (zip-bomb guard). Package-private and non-final so
+    // unit tests can lower them; production code never changes them.
+    static int maxEntries = 100_000;
+    static long maxEntryBytes = 4L * 1024 * 1024 * 1024;
+    static long maxTotalBytes = 16L * 1024 * 1024 * 1024;
+    static long maxCompressionRatio = 200;
+    private static final long RATIO_CHECK_MIN_BYTES = 10L * 1024 * 1024;
+    private static final int COPY_BUFFER_BYTES = 64 * 1024;
+
+    /**
+     * Resolve a zip entry name inside {@code destDir} or throw.
+     * Backslashes are treated as separators so a name that is harmless on
+     * Linux cannot traverse on Windows. Absolute, drive-relative and
+     * parent-escaping names are rejected (fail closed).
+     */
+    static Path resolveEntryPath(Path destDir, String entryName) throws IOException {
+        if (entryName == null || entryName.isEmpty() || entryName.indexOf('\0') >= 0) {
+            throw new IOException("Invalid zip entry name: " + entryName);
+        }
+        String name = entryName.replace('\\', '/');
+        if (name.startsWith("/") || (name.length() >= 2 && Character.isLetter(name.charAt(0)) && name.charAt(1) == ':')) {
+            throw new IOException("Zip entry escapes destination: " + entryName);
+        }
+        Path base = destDir.toAbsolutePath().normalize();
+        Path target = base.resolve(name).normalize();
+        if (!target.startsWith(base) || target.equals(base)) {
+            throw new IOException("Zip entry escapes destination: " + entryName);
+        }
+        return target;
+    }
+
+    /**
+     * Reject if any existing component of {@code target} below {@code base}
+     * is a symbolic link, so extraction cannot be redirected outside.
+     */
+    private static void checkNoSymlinkComponents(Path base, Path target) throws IOException {
+        Path realBase = base.toRealPath();
+        Path current = realBase;
+        for (Path part : realBase.relativize(target.toAbsolutePath().normalize())) {
+            current = current.resolve(part);
+            if (Files.isSymbolicLink(current)) {
+                throw new IOException("Zip entry path contains symbolic link: " + current);
+            }
+            if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                break;
+            }
+        }
+    }
+
+    private static Path prepareDestDir(String destDir) throws IOException {
+        Path base = Paths.get(destDir).toAbsolutePath().normalize();
+        Files.createDirectories(base);
+        return base.toRealPath();
+    }
+
+    private static void checkDeclaredSize(String entryName, long size, long compressedSize,
+                                          long[] totalBytes) throws IOException {
+        if (size < 0) {
+            return;
+        }
+        if (size > maxEntryBytes) {
+            throw new IOException("Zip entry too large: " + entryName + " (" + size + " bytes)");
+        }
+        totalBytes[0] += size;
+        if (totalBytes[0] > maxTotalBytes) {
+            throw new IOException("Zip archive expands beyond limit: " + totalBytes[0] + " bytes");
+        }
+        if (compressedSize > 0 && size > RATIO_CHECK_MIN_BYTES
+                && size / compressedSize > maxCompressionRatio) {
+            throw new IOException("Zip entry compression ratio too high: " + entryName);
+        }
+    }
+
+    /** Copy one entry, enforcing actual (not just declared) byte limits. */
+    private static long copyEntry(InputStream in, Path target, String entryName,
+                                  long[] totalBytes) throws IOException {
+        long written = 0;
+        byte[] buffer = new byte[COPY_BUFFER_BYTES];
+        try (BufferedOutputStream out = new BufferedOutputStream(Files.newOutputStream(target))) {
+            int len;
+            while ((len = in.read(buffer)) != -1) {
+                written += len;
+                totalBytes[0] += len;
+                if (written > maxEntryBytes || totalBytes[0] > maxTotalBytes) {
+                    throw new IOException("Zip entry expands beyond limit: " + entryName);
+                }
+                out.write(buffer, 0, len);
+            }
+        }
+        return written;
+    }
 
     /**
      * Read asset file from .jar
@@ -172,46 +268,29 @@ public class ZipUtils {
         }
     }
 
-    private static void writeZipEntry(ZipInputStream zipInputStream, String targetFilePath) {
-        FileOutputStream fos = null;
-        try {
-            File targetFile = new File(targetFilePath);
-            if (!targetFile.getParentFile()
-                           .exists()) {
-                targetFile.getParentFile()
-                          .mkdirs();
-            }
-            fos = new FileOutputStream(targetFile);
-            int len = 0;
-            byte[] buf = new byte[1024];
-            while ((len = zipInputStream.read(buf)) != -1) {
-                fos.write(buf, 0, len);
-            }
-        } catch (IOException e) {
-            LogUtils.error("writeZipEntry err = %s", e);
-        } finally {
-            IoUtils.close(fos);
-        }
-    }
-
     /**
-     * Unzip apk
+     * Unzip apk. Every entry name is validated against the destination
+     * directory before anything is written for that entry; a traversing
+     * entry aborts extraction with IOException (fail closed).
      */
-    public static void extractAPK(String zipFilePath, String destDir) {
-        ZipInputStream zipInputStream = null;
+    public static void extractAPK(String zipFilePath, String destDir) throws IOException {
+        Path base = prepareDestDir(destDir);
         Map<String, Integer> zipEntryNameMap = new HashMap<>();
-        try {
-            zipInputStream = new ZipInputStream(new FileInputStream(zipFilePath));
-            ZipEntry zipEntry = null;
-
+        long[] totalBytes = {0};
+        int entryCount = 0;
+        try (ZipInputStream zipInputStream = new ZipInputStream(new FileInputStream(zipFilePath))) {
+            ZipEntry zipEntry;
             while ((zipEntry = zipInputStream.getNextEntry()) != null) {
-
+                if (++entryCount > maxEntries) {
+                    throw new IOException("Zip archive has too many entries: " + entryCount);
+                }
                 String zipEntryName = zipEntry.getName();
-
+                // Validate the raw name first, even for directory entries.
+                resolveEntryPath(base, zipEntryName);
+                checkDeclaredSize(zipEntryName, zipEntry.getSize(), zipEntry.getCompressedSize(),
+                        new long[]{totalBytes[0]});
                 CompressionMethod compressionMethod = CompressionMethod.getCompressionMethodFromCode(zipEntry.getMethod());
-
                 compressedLevelMap.put(zipEntryName, compressionMethod);
-
                 String lowerCase = zipEntryName.toLowerCase(Locale.US);
                 String finalFileName = zipEntryName;
                 if (zipEntryNameMap.get(lowerCase) != null) {
@@ -221,29 +300,50 @@ public class ZipUtils {
                 } else {
                     zipEntryNameMap.put(lowerCase, 0);
                 }
-                writeZipEntry(zipInputStream, destDir + File.separator + finalFileName);
-
+                Path target = resolveEntryPath(base, finalFileName);
+                checkNoSymlinkComponents(base, target);
+                if (zipEntry.isDirectory()) {
+                    Files.createDirectories(target);
+                    continue;
+                }
+                Files.createDirectories(target.getParent());
+                checkNoSymlinkComponents(base, target);
+                if (Files.isSymbolicLink(target)) {
+                    throw new IOException("Zip entry path is a symbolic link: " + zipEntryName);
+                }
+                copyEntry(zipInputStream, target, zipEntryName, totalBytes);
             }
-        } catch (Exception e) {
-            e.printStackTrace();
-        } finally {
-            IoUtils.close(zipInputStream);
         }
     }
 
     /**
-     * Unzip a file
+     * Unzip a single file. The entry name must resolve inside destDir.
      */
-    public static void extractFile(String zipFilePath, String fileName, String destDir) {
-        ZipFile zipFile = null;
-        try {
-            zipFile = new ZipFile(zipFilePath);
+    public static void extractFile(String zipFilePath, String fileName, String destDir) throws IOException {
+        Path base = prepareDestDir(destDir);
+        Path target = resolveEntryPath(base, fileName);
+        try (ZipFile zipFile = new ZipFile(zipFilePath)) {
             FileHeader fileHeader = zipFile.getFileHeader(fileName);
-            zipFile.extractFile(fileHeader, destDir);
+            if (fileHeader == null) {
+                throw new FileNotFoundException("Zip entry not found: " + fileName);
+            }
+            checkDeclaredSize(fileName, fileHeader.getUncompressedSize(),
+                    fileHeader.getCompressedSize(), new long[]{0});
+            checkNoSymlinkComponents(base, target);
+            if (fileHeader.isDirectory()) {
+                Files.createDirectories(target);
+                return;
+            }
+            Files.createDirectories(target.getParent());
+            checkNoSymlinkComponents(base, target);
+            if (Files.isSymbolicLink(target)) {
+                throw new IOException("Zip entry path is a symbolic link: " + fileName);
+            }
+            try (InputStream in = zipFile.getInputStream(fileHeader)) {
+                copyEntry(in, target, fileName, new long[]{0});
+            }
         } catch (ZipException e) {
-            e.printStackTrace();
-        } finally {
-            IoUtils.close(zipFile);
+            throw new IOException("Failed to extract zip entry: " + fileName, e);
         }
     }
 
@@ -284,63 +384,90 @@ public class ZipUtils {
     /**
      * unzip
      *
+     * <p>All entry names and declared sizes are validated before the
+     * destination directory is touched, so a malicious APK/AAB (path
+     * traversal, absolute path, zip bomb) aborts with IOException and
+     * nothing is extracted.
+     *
      * @param zipPath apk/aab path
      * @param dirPath unzip dir path
      */
-    public static void unZip(String zipPath, String dirPath) {
-        java.util.zip.ZipFile zipFile = null;
-        try {
-            File zip = new File(zipPath);
-            File dir = new File(dirPath);
-            if (dir.exists()) {
-                FileUtils.deleteRecurse(dir);
+    public static void unZip(String zipPath, String dirPath) throws IOException {
+        Path base = Paths.get(dirPath).toAbsolutePath().normalize();
+        try (java.util.zip.ZipFile zipFile = new java.util.zip.ZipFile(new File(zipPath))) {
+            List<ZipEntry> entries = new ArrayList<>();
+            Enumeration<? extends ZipEntry> enumeration = zipFile.entries();
+            long[] declaredTotal = {0};
+            while (enumeration.hasMoreElements()) {
+                ZipEntry zipEntry = enumeration.nextElement();
+                if (entries.size() >= maxEntries) {
+                    throw new IOException("Zip archive has too many entries: " + (entries.size() + 1));
+                }
+                resolveEntryPath(base, zipEntry.getName());
+                checkDeclaredSize(zipEntry.getName(), zipEntry.getSize(),
+                        zipEntry.getCompressedSize(), declaredTotal);
+                entries.add(zipEntry);
             }
-            zipFile = new java.util.zip.ZipFile(zip);
-            Enumeration<? extends ZipEntry> entries = zipFile.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry zipEntry = entries.nextElement();
+            Path existingAncestor = base;
+            while (existingAncestor != null && !Files.exists(existingAncestor)) {
+                existingAncestor = existingAncestor.getParent();
+            }
+            long usable = existingAncestor == null ? Long.MAX_VALUE
+                    : Files.getFileStore(existingAncestor).getUsableSpace();
+            if (declaredTotal[0] > usable) {
+                throw new IOException("Zip archive expands beyond free disk space: "
+                        + declaredTotal[0] + " bytes");
+            }
+
+            if (Files.isSymbolicLink(base)) {
+                // Delete the link itself, never the directory it points to.
+                Files.delete(base);
+            } else if (Files.exists(base)) {
+                FileUtils.deleteRecurse(base.toFile());
+                if (Files.exists(base)) {
+                    throw new IOException("Cannot clear unzip directory: " + base);
+                }
+            }
+            Files.createDirectories(base);
+            Path realBase = base.toRealPath();
+
+            long[] totalBytes = {0};
+            for (ZipEntry zipEntry : entries) {
                 String name = zipEntry.getName();
                 if (name.startsWith("META-INF/") && isSignatureMetaInfFile(name)) {
                     continue;
                 }
-                if (!zipEntry.isDirectory()) {
-                    File file = new File(dir, name);
-                    if (file.exists()) {
-                        String fileName = file.getName();
-                        int count = 1;
-                        for (String v : resConflictFiles.values()) {
-                            if (v.equalsIgnoreCase(fileName)) {
-                                count++;
-                            }
-                        }
-                        String rename;
-                        do {
-                            rename = count + fileName;
-                            file = new File(file.getParentFile(), rename);
+                Path target = resolveEntryPath(realBase, name);
+                checkNoSymlinkComponents(realBase, target);
+                if (zipEntry.isDirectory()) {
+                    Files.createDirectories(target);
+                    continue;
+                }
+                if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                    String fileName = target.getFileName().toString();
+                    int count = 1;
+                    for (String v : resConflictFiles.values()) {
+                        if (v.equalsIgnoreCase(fileName)) {
                             count++;
-                        } while (file.exists());
-                        resConflictFiles.put(rename, fileName);
-                    }
-                    if (!file.getParentFile().exists()) {
-                        file.getParentFile().mkdirs();
-                    }
-                    if (zipEntry.getCompressedSize() == zipEntry.getSize()) {
-                        doNotCompress.add(file.getAbsolutePath().replace(dir.getAbsolutePath() + File.separator, ""));
-                    }
-                    try (FileOutputStream fos = new FileOutputStream(file);
-                         InputStream is = zipFile.getInputStream(zipEntry)) {
-                        byte[] buffer = new byte[1024];
-                        int len;
-                        while ((len = is.read(buffer)) != -1) {
-                            fos.write(buffer, 0, len);
                         }
                     }
+                    String rename;
+                    do {
+                        rename = count + fileName;
+                        target = target.getParent().resolve(rename);
+                        count++;
+                    } while (Files.exists(target, LinkOption.NOFOLLOW_LINKS));
+                    resConflictFiles.put(rename, fileName);
+                }
+                Files.createDirectories(target.getParent());
+                checkNoSymlinkComponents(realBase, target);
+                if (zipEntry.getCompressedSize() == zipEntry.getSize() && zipEntry.getSize() >= 0) {
+                    doNotCompress.add(realBase.relativize(target).toString());
+                }
+                try (InputStream is = zipFile.getInputStream(zipEntry)) {
+                    copyEntry(is, target, name, totalBytes);
                 }
             }
-        } catch (Exception e) {
-            e.printStackTrace();
-        } finally {
-            IoUtils.close(zipFile);
         }
     }
 
