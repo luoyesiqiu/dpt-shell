@@ -220,7 +220,7 @@ public class Apk extends AndroidPackage {
         /*======================================*
          * Build package
          *======================================*/
-        apk.writeConfig(apkMainProcessPath, encKey);
+        apk.writeConfig(apkMainProcessPath);
 
         boolean buildSuccess = apk.buildPackage(apkFile.getAbsolutePath(), apkMainProcessPath, FileUtils.getUserDir());
 

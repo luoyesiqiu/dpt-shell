@@ -1,0 +1,268 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+plugins {
+    id 'base'
+}
+
+def os = org.gradle.internal.os.OperatingSystem.current()
+def hostOs
+if (os.isWindows()) {
+    hostOs = "windows"
+} else if (os.isMacOsX()) {
+    hostOs = "mac"
+} else {
+    hostOs = "linux"
+}
+
+def cipherDir = project.projectDir
+def cargoManifest = new File(cipherDir, "Cargo.toml")
+def cargoTargetDir = new File(project.buildDir, "cargo-target")
+def tablesDir = rootProject.ext.whiteboxTablesDir
+def tablesHeader = new File(tablesDir, "aes_whitebox_tables.h")
+def dynDir = new File(rootProject.projectDir, "executable${File.separator}shell-files${File.separator}dyn")
+
+def isExecutableOnPath = { String name ->
+    def path = System.getenv("PATH") ?: ""
+    def extensions = os.isWindows() ? [".exe", ".cmd", ".bat", ""] : [""]
+    return path.split(File.pathSeparator).any { dir ->
+        extensions.any { ext -> new File(dir, name + ext).canExecute() }
+    }
+}
+
+def homeBinDir = new File(System.getProperty("user.home"), ".cargo${File.separator}bin")
+def executableName = { String name -> os.isWindows() ? "${name}.exe" : name }
+def resolveTool = { String name ->
+    if (isExecutableOnPath(name)) {
+        return name
+    }
+    def homeTool = new File(homeBinDir, executableName(name))
+    return homeTool.canExecute() ? homeTool.absolutePath : name
+}
+def cargoCommand = resolveTool("cargo")
+def rustcCommand = resolveTool("rustc")
+
+def execOutput = { List<String> command ->
+    def process = new ProcessBuilder(command).redirectErrorStream(true).start()
+    def output = process.inputStream.getText("UTF-8").trim()
+    def exitCode = process.waitFor()
+    if (exitCode != 0) {
+        throw new GradleException("Command failed (${exitCode}): ${command.join(' ')}\n${output}")
+    }
+    return output
+}
+
+def toUnixPath = { File file -> file.absolutePath.replace('\\', '/') }
+
+def versionOutput = execOutput([rustcCommand, "-vV"])
+def hostLine = versionOutput.readLines().find { it.startsWith("host:") }
+if (hostLine == null) {
+    throw new GradleException("Cannot determine Rust host triple from: ${rustcCommand}")
+}
+def hostTriple = hostLine.substring("host:".length()).trim()
+def hostArch
+if (hostTriple.startsWith("x86_64")) {
+    hostArch = "x86_64"
+} else if (hostTriple.startsWith("i686") || hostTriple.startsWith("i586") || hostTriple.startsWith("i386")) {
+    hostArch = "x86"
+} else if (hostTriple.startsWith("aarch64")) {
+    hostArch = "arm64"
+} else {
+    throw new GradleException("Unsupported Rust host triple: ${hostTriple}")
+}
+
+def sysroot = execOutput([rustcCommand, "--print", "sysroot"])
+def rustlibDir = new File(sysroot, "lib${File.separator}rustlib")
+def hostLibName = hostOs == "windows" ? "dpt_aes.dll" : (hostOs == "mac" ? "libdpt_aes.dylib" : "libdpt_aes.so")
+def builtLib = new File(cargoTargetDir, "release${File.separator}${hostLibName}")
+
+def findRustLld = {
+    def lldName = executableName("rust-lld")
+    def lldCandidates = [
+            new File(rustlibDir, "${hostTriple}${File.separator}bin${File.separator}${lldName}"),
+            new File(rustlibDir, "${hostTriple}${File.separator}bin${File.separator}gcc-ld${File.separator}${lldName}"),
+            new File(sysroot, "bin${File.separator}${lldName}"),
+    ]
+    def lldFile = lldCandidates.find { it.canExecute() }
+    if (lldFile != null) {
+        return lldFile.absolutePath
+    }
+    if (isExecutableOnPath("rust-lld")) {
+        return "rust-lld"
+    }
+    throw new GradleException("rust-lld not found in Rust sysroot ${sysroot}")
+}
+def rustLld = findRustLld()
+
+def ensureTargetInstalled = { String target ->
+    def targetLibDir = new File(rustlibDir, "${target}${File.separator}lib")
+    if (!targetLibDir.isDirectory()) {
+        throw new GradleException("Missing Rust target ${target}. Install it with: rustup target add ${target}")
+    }
+}
+
+def resolveMingwLinker = { String arch ->
+    def linkerName = arch == "x86_64" ? "x86_64-w64-mingw32-gcc" : "i686-w64-mingw32-gcc"
+    if (!isExecutableOnPath(linkerName)) {
+        def packageName = arch == "x86_64" ? "gcc-mingw-w64-x86-64" : "gcc-mingw-w64-i686"
+        throw new GradleException("Missing ${linkerName} linker. Install mingw-w64 (${packageName}).")
+    }
+    return linkerName
+}
+
+def cipherSources = fileTree(cipherDir) {
+    include 'src/**'
+    include '*.rs'
+    exclude 'build/**'
+    exclude 'target/**'
+}
+
+tasks.register('cargoBuild', Exec) {
+    group = 'build'
+    description = 'Compiles the Rust whitebox AES native library and generates whitebox tables'
+
+    inputs.file(cargoManifest)
+    inputs.files(cipherSources)
+    inputs.property('whiteboxKey', rootProject.ext.whiteboxKey)
+    outputs.file(builtLib)
+    outputs.file(tablesHeader)
+
+    workingDir cipherDir
+    commandLine cargoCommand, 'build', '--release', '--manifest-path', cargoManifest.absolutePath
+    environment 'DPT_WHITEBOX_KEY', rootProject.ext.whiteboxKey
+    environment 'DPT_WHITEBOX_CPP_OUT', tablesHeader.absolutePath
+    environment 'CARGO_TARGET_DIR', cargoTargetDir.absolutePath
+
+    doFirst {
+        tablesDir.mkdirs()
+        dynDir.mkdirs()
+        // Force the build script to regenerate tables whenever this task is out of date.
+        new File(cargoTargetDir, "release${File.separator}build").deleteDir()
+    }
+}
+
+// Runtime OS/architecture layout matches WhiteboxCrypto's os.name/os.arch selection.
+def platforms = [
+        [runtimeOs: 'windows', arch: 'x86_64', libName: 'dpt_aes.dll'],
+        [runtimeOs: 'windows', arch: 'x86', libName: 'dpt_aes.dll'],
+        [runtimeOs: 'linux', arch: 'x86_64', libName: 'libdpt_aes.so'],
+        [runtimeOs: 'linux', arch: 'x86', libName: 'libdpt_aes.so'],
+        [runtimeOs: 'mac', arch: 'arm64', libName: 'libdpt_aes.dylib'],
+        [runtimeOs: 'mac', arch: 'x86_64', libName: 'libdpt_aes.dylib'],
+]
+
+def buildTaskNames = []
+def artifacts = []
+
+platforms.each { platform ->
+    def runtimeOs = platform.runtimeOs
+    def arch = platform.arch
+    def libName = platform.libName
+
+    if (runtimeOs == hostOs && arch == hostArch) {
+        artifacts << [arch: arch, file: builtLib]
+        return
+    }
+
+    def target
+    def linker = null
+    def rustflags = null
+    def unwindLibrary = null
+    def extraMuslLibDir = null
+
+    if (runtimeOs == "windows") {
+        if (hostOs == "windows") {
+            target = arch == "x86_64" ? "x86_64-pc-windows-msvc" : "i686-pc-windows-msvc"
+        } else {
+            target = arch == "x86_64" ? "x86_64-pc-windows-gnu" : "i686-pc-windows-gnu"
+            linker = resolveMingwLinker(arch)
+        }
+        ensureTargetInstalled(target)
+    } else if (runtimeOs == "linux") {
+        target = arch == "x86_64" ? "x86_64-unknown-linux-musl" : "i686-unknown-linux-musl"
+        ensureTargetInstalled(target)
+        def selfContainedDir = new File(rustlibDir,
+                "${target}${File.separator}lib${File.separator}self-contained")
+        unwindLibrary = new File(selfContainedDir, "libunwind.a")
+        if (!unwindLibrary.isFile()) {
+            throw new GradleException("Missing Rust musl sysroot libraries in ${selfContainedDir}")
+        }
+        extraMuslLibDir = new File(project.buildDir,
+                "musl-link-libs${File.separator}${target}")
+        linker = rustLld
+        rustflags = [
+                '-C', 'target-feature=-crt-static',
+                '-L', "native=${toUnixPath(selfContainedDir)}",
+                '-L', "native=${toUnixPath(extraMuslLibDir)}"
+        ].join(' ')
+    } else {
+        target = arch == "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin"
+        ensureTargetInstalled(target)
+        linker = rustLld
+        rustflags = '-C link-arg=-install_name -C link-arg=@rpath/libdpt_aes.dylib'
+    }
+
+    def taskName = "cargoBuild${runtimeOs == 'windows' ? 'Windows' : (runtimeOs == 'linux' ? 'Linux' : 'Mac')}${arch == 'x86_64' ? 'X64' : (arch == 'x86' ? 'X86' : 'Arm64')}"
+    def targetLib = new File(cargoTargetDir,
+            "${target}${File.separator}release${File.separator}${libName}")
+    def targetBuildDir = new File(cargoTargetDir,
+            "${target}${File.separator}release${File.separator}build")
+
+    tasks.register(taskName, Exec) {
+        group = 'build'
+        description = "Cross-compiles the Rust whitebox AES library for ${target}"
+
+        inputs.file(cargoManifest)
+        inputs.files(cipherSources)
+        inputs.property('whiteboxKey', rootProject.ext.whiteboxKey)
+        outputs.file(targetLib)
+
+        workingDir cipherDir
+        commandLine cargoCommand, 'build', '--release', '--target', target,
+                '--manifest-path', cargoManifest.absolutePath
+        environment 'DPT_WHITEBOX_KEY', rootProject.ext.whiteboxKey
+        environment 'CARGO_TARGET_DIR', cargoTargetDir.absolutePath
+        if (linker != null) {
+            environment "CARGO_TARGET_${target.toUpperCase().replace('-', '_')}_LINKER", linker
+        }
+        if (rustflags != null) {
+            environment 'RUSTFLAGS', rustflags
+        }
+
+        doFirst {
+            if (unwindLibrary != null) {
+                extraMuslLibDir.mkdirs()
+                // The dynamic musl link expects libgcc_s; reuse Rust's bundled libunwind static archive.
+                Files.copy(unwindLibrary.toPath(),
+                        new File(extraMuslLibDir, "libgcc_s.a").toPath(),
+                        StandardCopyOption.REPLACE_EXISTING)
+            }
+            // Force the build script to regenerate tables whenever this task is out of date.
+            targetBuildDir.deleteDir()
+        }
+    }
+
+    buildTaskNames << taskName
+    artifacts << [arch: arch, file: targetLib]
+}
+
+tasks.register('buildWhitebox', Copy) {
+    group = 'build'
+    description = 'Copies the Rust whitebox AES native libraries to executable/shell-files/dyn/<arch>/'
+    dependsOn 'cargoBuild'
+    dependsOn buildTaskNames
+    artifacts.each { artifact ->
+        from(artifact.file) {
+            into artifact.arch
+        }
+    }
+    into dynDir
+
+    doFirst {
+        dynDir.mkdirs()
+        // Remove libraries from the old flat layout.
+        ['dpt_aes.dll', 'libdpt_aes.so', 'libdpt_aes.dylib'].each { name ->
+            new File(dynDir, name).delete()
+        }
+    }
+}

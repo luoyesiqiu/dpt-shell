@@ -22,6 +22,7 @@ import com.luoye.dpt.util.LogUtils;
 import com.luoye.dpt.util.MultiDexCodeUtils;
 import com.luoye.dpt.util.SoKeyUtils;
 import com.luoye.dpt.util.StringUtils;
+import com.luoye.dpt.util.WhiteboxCrypto;
 import com.luoye.dpt.util.ZipUtils;
 
 import net.lingala.zip4j.model.enums.CompressionMethod;
@@ -398,11 +399,22 @@ public abstract class AndroidPackage {
         if (buildKey == null || buildKey.isEmpty()) {
             throw new IllegalStateException("dpt build key is missing, cannot derive config aes key");
         }
-        String keyMaterial = packageName + "_" + buildKey;
+        String keyPart = ensureKeyPart();
+        String keyMaterial = packageName + "_" + buildKey + "_" + keyPart;
         return CryptoUtils.hmacSha256(randomKey, keyMaterial);
     }
 
-    public void writeConfig(String packageDir, byte[] key) {
+    private String ensureKeyPart() {
+        ShellConfig shellConfig = ShellConfig.getInstance();
+        String keyPart = shellConfig.getKeyPart();
+        if (keyPart == null || keyPart.isEmpty()) {
+            keyPart = KeyUtils.generateKeyPart();
+            shellConfig.setKeyPart(keyPart);
+        }
+        return keyPart;
+    }
+
+    public void writeConfig(String packageDir) {
         File configFile = new File(getOutAssetsDir(packageDir).getAbsolutePath() + File.separator + Const.KEY_SHELL_CONFIG_STORE_NAME);
         ShellConfig shellConfig = ShellConfig.getInstance();
         // 把应用包名一起下发给壳。壳在 app_process 进程里需要它来挑出正确的 APK：
@@ -412,14 +424,10 @@ public abstract class AndroidPackage {
         // 故意不为它单独导出一个 .so 数据符号 —— 符号表里多一个语义直白的名字
         // （SN_APP_PKG 之类）等于主动告诉分析者这里有什么。
         shellConfig.setAppPackageName(getPackageName());
+        ensureKeyPart();
         String json = shellConfig.toJson();
         LogUtils.info("Write config: " + json);
-        byte[] aesKey = deriveConfigAesKey(key);
-        byte[] iv = KeyUtils.generateIV(key);
-        byte[] secData = CryptoUtils.aesEncrypt(aesKey, iv, json.getBytes(StandardCharsets.UTF_8));
-        if (secData == null) {
-            throw new IllegalStateException("encrypt shell config failed");
-        }
+        byte[] secData = WhiteboxCrypto.encrypt(json.getBytes(StandardCharsets.UTF_8));
         IoUtils.writeFile(configFile.getAbsolutePath(), secData);
     }
 

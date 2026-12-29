@@ -504,27 +504,18 @@ DPT_ENCRYPT void read_shell_config(JNIEnv *env) {
             env->ReleaseStringUTFChars(packageNameJstr, packageNameChs);
             const char *buildKey = AY_OBFUSCATE(DPT_BUILD_KEY);
             const char *keySep = AY_OBFUSCATE("_");
-            std::string key_material = packageName + keySep + buildKey;
-            DLOGD("key material for config key: %s", key_material.c_str());
 
-            auto aes_key = hmac_sha256(g_key_data,
-                                       16,
-                                       reinterpret_cast<const uint8_t *>(key_material.data()),
-                                       key_material.size());
-            if (aes_key.size() != 32) {
-                DLOGE("derive config aes key failed");
+            if (entry_size <= 16) {
+                DLOGE("%s", "shell config too short");
                 unload_package(package_addr, package_size);
                 return;
             }
-            memcpy(g_shell_config.aes_key, aes_key.data(), sizeof(g_shell_config.aes_key));
 
-            std::vector<uint8_t> indata(entry_data, entry_data + entry_size);
-
-            uint8_t iv[16] = {0};
-            memcpy(iv, g_key_data, 16);
-            iv[3] = 0x2f;
-            iv[9] = 0x76;
-            auto decrypted_data = aes_cbc_decrypt(aes_key.data(), 256, iv, indata.data(), entry_size);
+            uint8_t nonce[16] = {0};
+            memcpy(nonce, entry_data, sizeof(nonce));
+            auto decrypted_data = whitebox_ctr_decrypt(nonce,
+                                                       entry_data + sizeof(nonce),
+                                                       entry_size - sizeof(nonce));
             if (decrypted_data.empty()) {
                 DLOGE("decrypt shell config failed");
                 unload_package(package_addr, package_size);
@@ -544,6 +535,7 @@ DPT_ENCRYPT void read_shell_config(JNIEnv *env) {
                 const char *keyJunkClsName = AY_OBFUSCATE("junk_cls_name");
                 const char *keyRiskCheckFlags = AY_OBFUSCATE("risk_check_flags");
                 const char *keyAppPkgName = AY_OBFUSCATE("app_pkg_name");
+                const char *keyKeyPart = AY_OBFUSCATE("key_part");
                 g_shell_config.application_name = shell_config.value(keyAppName, "");
                 g_shell_config.application_component_factory = shell_config.value(keyAcfName, "");
                 g_shell_config.jni_class_name = shell_config.value(keyJniClsName, "");
@@ -552,6 +544,25 @@ DPT_ENCRYPT void read_shell_config(JNIEnv *env) {
                 g_shell_config.junk_class_name = shell_config.value(keyJunkClsName, "");
                 g_shell_config.risk_check_flags = shell_config.value(keyRiskCheckFlags, 0);
                 g_shell_config.app_package_name = shell_config.value(keyAppPkgName, "");
+                std::string keyPart = shell_config.value(keyKeyPart, "");
+                if (keyPart.empty()) {
+                    DLOGE("key part is empty");
+                    unload_package(package_addr, package_size);
+                    return;
+                }
+                std::string key_material = packageName + keySep + buildKey + keySep + keyPart;
+                DLOGD("key material for config key: %s", key_material.c_str());
+
+                auto aes_key = hmac_sha256(g_key_data,
+                                           16,
+                                           reinterpret_cast<const uint8_t *>(key_material.data()),
+                                           key_material.size());
+                if (aes_key.size() != 32) {
+                    DLOGE("derive config aes key failed");
+                    unload_package(package_addr, package_size);
+                    return;
+                }
+                memcpy(g_shell_config.aes_key, aes_key.data(), sizeof(g_shell_config.aes_key));
 
                 DLOGD("application_name = %s", g_shell_config.application_name.c_str());
                 DLOGD("application_component_factory = %s", g_shell_config.application_component_factory.c_str());

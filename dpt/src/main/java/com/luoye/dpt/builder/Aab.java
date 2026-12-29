@@ -230,7 +230,7 @@ public class Aab extends AndroidPackage {
          * Build package
          *======================================*/
 
-        aab.writeConfig(aabMainProcessPath, encKey);
+        aab.writeConfig(aabMainProcessPath);
 
         boolean buildSuccess = aab.buildPackage(aabFile.getAbsolutePath(), aabMainProcessPath, FileUtils.getUserDir());
 

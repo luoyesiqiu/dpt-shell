@@ -21,6 +21,7 @@ jar {
     destinationDirectory = new File("$rootProject.projectDir/executable")
     // Collect files
     dependsOn configurations.runtimeClasspath
+    dependsOn ':cipher:buildWhitebox'
     from {
         configurations.runtimeClasspath.collect {
             it.isDirectory() ? it : zipTree(it)
@@ -581,6 +582,39 @@ dependencies {
     implementation group: 'com.android.tools.smali', name: 'smali-dexlib2', version: '3.0.9'
     implementation("com.google.guava:guava:33.4.8-jre")
     implementation group: 'com.alibaba.fastjson2', name: 'fastjson2', version: '2.0.60'
+    implementation group: 'net.java.dev.jna', name: 'jna', version: '5.14.0'
 
     testImplementation 'junit:junit:4.+'
+}
+
+def whiteboxLibName() {
+    def os = org.gradle.internal.os.OperatingSystem.current()
+    if (os.isWindows()) {
+        return "dpt_aes.dll"
+    }
+    if (os.isMacOsX()) {
+        return "libdpt_aes.dylib"
+    }
+    return "libdpt_aes.so"
+}
+
+def whiteboxArchDir() {
+    def arch = System.getProperty("os.arch", "").toLowerCase()
+    if (arch in ["amd64", "x86_64", "x64", "x86-64"]) {
+        return "x86_64"
+    }
+    if (arch in ["x86", "i386", "i486", "i586", "i686", "ia32"]) {
+        return "x86"
+    }
+    if (arch in ["aarch64", "arm64"]) {
+        return "arm64"
+    }
+    throw new GradleException("Unsupported JVM architecture for whitebox tests: ${arch}")
+}
+
+test {
+    dependsOn ':cipher:buildWhitebox'
+    systemProperty 'dpt.whitebox.lib',
+            new File(rootProject.projectDir,
+                    "executable${File.separator}shell-files${File.separator}dyn${File.separator}${whiteboxArchDir()}${File.separator}${whiteboxLibName()}").absolutePath
 }

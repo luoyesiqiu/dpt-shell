@@ -21,8 +21,10 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      - name: Install ninja
-        run: sudo apt-get update && sudo apt-get install ninja-build
+      - name: Install Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-gnu i686-pc-windows-gnu i686-unknown-linux-musl
+      - name: Install ninja and mingw
+        run: sudo apt-get update && sudo apt-get install -y ninja-build gcc-mingw-w64-x86-64 gcc-mingw-w64-i686
       - name: Setup CMake
         uses: jwlawson/actions-setup-cmake@v1
         with:
@@ -30,4 +32,4 @@ jobs:
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
       - name: Building project
-        run: ./gradlew build
+        run: ./gradlew :cipher:buildWhitebox build

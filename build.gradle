@@ -9,7 +9,15 @@ static def generateHexString() {
     return Long.toHexString(secureRandom.nextLong())
 }
 
-// Persist soName/dptBuildKey across Gradle invocations so dpt.jar and shell SO stay in sync.
+static def generateWhiteboxKey() {
+    def secureRandom = new SecureRandom()
+    byte[] key = new byte[16]
+    secureRandom.nextBytes(key)
+    return key.collect { String.format("%02x", it) }.join()
+}
+
+// Persist soName/dptBuildKey/whiteboxKey across Gradle invocations so dpt.jar,
+// the whitebox native library and shell SO stay in sync.
 // Stored under the root build/ directory; clean deletes it so the next build regenerates.
 def dptBuildIdsFile = file("${rootDir}/build/dpt-build-ids.properties")
 def dptBuildIds = new Properties()
@@ -18,11 +26,24 @@ if (dptBuildIdsFile.exists()) {
 }
 def resolvedSoName = dptBuildIds.getProperty("soName")
 def resolvedBuildKey = dptBuildIds.getProperty("dptBuildKey")
-if (!resolvedSoName || resolvedSoName.isEmpty() || !resolvedBuildKey || resolvedBuildKey.isEmpty()) {
+def resolvedWhiteboxKey = dptBuildIds.getProperty("whiteboxKey")
+boolean idsChanged = false
+if (!resolvedSoName || resolvedSoName.isEmpty()) {
     resolvedSoName = generateHexString()
-    resolvedBuildKey = generateHexString()
     dptBuildIds.setProperty("soName", resolvedSoName)
+    idsChanged = true
+}
+if (!resolvedBuildKey || resolvedBuildKey.isEmpty()) {
+    resolvedBuildKey = generateHexString()
     dptBuildIds.setProperty("dptBuildKey", resolvedBuildKey)
+    idsChanged = true
+}
+if (!resolvedWhiteboxKey || resolvedWhiteboxKey.length() != 32) {
+    resolvedWhiteboxKey = generateWhiteboxKey()
+    dptBuildIds.setProperty("whiteboxKey", resolvedWhiteboxKey)
+    idsChanged = true
+}
+if (idsChanged) {
     dptBuildIdsFile.parentFile.mkdirs()
     dptBuildIdsFile.withOutputStream { dptBuildIds.store(it, "dpt-shell build ids. Delete to regenerate.") }
 }
@@ -32,6 +53,8 @@ ext {
     fullSoName = "lib${soName}.so"
     shellPackageName = generateHexString()
     dptBuildKey = resolvedBuildKey
+    whiteboxKey = resolvedWhiteboxKey
+    whiteboxTablesDir = new File(rootDir, "cipher/build/tables")
 
     // Android SDK versions
     compileSdkVersion = 36

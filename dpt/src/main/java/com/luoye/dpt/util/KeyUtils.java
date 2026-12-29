@@ -12,6 +12,12 @@ public class KeyUtils {
         return newKey;
     }
 
+    public static String generateKeyPart() {
+        byte[] keyPart = new byte[16];
+        new SecureRandom().nextBytes(keyPart);
+        return HexUtils.toHexString(keyPart);
+    }
+
     public static byte[] generateKey() {
         byte[] rc4key = new byte[16];
         SecureRandom secureRandom = new SecureRandom();
