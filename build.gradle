@@ -63,7 +63,7 @@ ext {
 
     // App version
     appVersionCode = 1
-    appVersionName = "2.23.1"
+    appVersionName = "2.24.0"
 
     // Java compatibility
     shellJavaVersion = JavaVersion.VERSION_1_8
