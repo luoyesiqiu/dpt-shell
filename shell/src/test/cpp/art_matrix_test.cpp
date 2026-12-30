@@ -80,6 +80,15 @@ int main() {
     assert(offsetof(V28_33::DexFile, data_begin_) < offsetof(V28_33::DexFile, location_));
     assert(offsetof(V34::DexFile, data_) < offsetof(V34::DexFile, location_));
     assert(offsetof(V35_36::DexFile, data_) < offsetof(V35_36::DexFile, location_));
+    // AOSP: container_ is at the end of DexFile, after oat_dex_file_;
+    // header_ follows location_checksum_ directly. On LP64 with the
+    // 24-byte libc++ std::string that puts header_ at offset 72.
+#if (defined(__LP64__) || defined(_LP64)) && defined(_LIBCPP_VERSION)
+    assert(offsetof(V28_33::DexFile, begin_) == 8);
+    assert(offsetof(V28_33::DexFile, location_) == 40);
+    assert(offsetof(V28_33::DexFile, header_) == 72);
+    assert(offsetof(V28_33::DexFile, class_defs_) == 112);
+#endif
     assert(offsetof(V35_36::DexFile, field_ids_) < offsetof(V35_36::DexFile, proto_ids_));
     assert(offsetof(V35_36::DexFile, method_ids_) < offsetof(V35_36::DexFile, proto_ids_));
 
