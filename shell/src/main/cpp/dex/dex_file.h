@@ -232,7 +232,9 @@ namespace dpt {
             // The size of the underlying memory allocation in bytes.
             const size_t size_;
 
-            // The base address of the data section (same as Begin() for standard dex).
+            // The base address of the data section (same as Begin() for standard
+            // dex, shared-data range for compact dex). container_ is at the
+            // end of the AOSP object, after oat_dex_file_, not before header_.
             const uint8_t *const data_begin_;
 
             // The size of the data section.
