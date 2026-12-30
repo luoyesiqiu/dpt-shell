@@ -559,6 +559,7 @@ static bool scanDexFileObject(const void *dex_file, DexFileView *view,
 }
 
 static void logDexFileRawOnce(const void *dex_file, const char *why) {
+    (void) why;
     static std::unordered_set<const void *> logged;
     static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&mutex);
@@ -856,6 +857,7 @@ static const char* getClassDescriptor(const DexFileInfo *dexInfo,
 static bool resolveProtectedByStore(const DexFileInfo *dexInfo,
                                     const void *dex_class_def,
                                     const char *descriptor) {
+    (void) descriptor;
     if (dexInfo == nullptr || !dexInfo->valid || dex_class_def == nullptr ||
         g_codeItemStore.getDexCount() == 0) {
         return false;
@@ -1224,6 +1226,7 @@ static std::vector<ArtLibCopy> collectArtLibCopies() {
         }
     }
     for (const auto &c : copies) {
+        (void) c;
         DLOGI("libart copy: %s range=%p-%p", c.path.c_str(),
               (void *) c.rangeBegin, (void *) c.rangeEnd);
     }
