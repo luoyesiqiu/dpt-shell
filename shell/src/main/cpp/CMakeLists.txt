@@ -9,6 +9,7 @@ set(DPT_NATIVE_SOURCE
         dpt_util.cpp
         dpt_risk.cpp
         dpt_crypto.cpp
+        aes/aes_whitebox.cc
         rc4/rc4.c
         common/dpt_string.c
         dex/dex_file.cpp
@@ -84,6 +85,14 @@ if(NOT DEFINED DPT_BUILD_KEY OR DPT_BUILD_KEY STREQUAL "")
     message(FATAL_ERROR "DPT_BUILD_KEY is required")
 endif()
 message("dpt build key: ${DPT_BUILD_KEY}")
+
+if(NOT DEFINED WHITEBOX_TABLES_DIR OR WHITEBOX_TABLES_DIR STREQUAL "")
+    message(FATAL_ERROR "WHITEBOX_TABLES_DIR is required")
+endif()
+if(NOT EXISTS "${WHITEBOX_TABLES_DIR}/aes_whitebox_tables.h")
+    message(FATAL_ERROR "Missing ${WHITEBOX_TABLES_DIR}/aes_whitebox_tables.h, run :cipher:buildWhitebox first")
+endif()
+include_directories(${WHITEBOX_TABLES_DIR})
 
 add_compile_definitions(JNI_BRIDGE_NAME="${JNI_BRIDGE_NAME}")
 add_compile_definitions(SO_NAME="lib${SO_NAME}.so")

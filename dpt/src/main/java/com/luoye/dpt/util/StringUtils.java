@@ -33,9 +33,9 @@ public class StringUtils {
      */
     public static String formatByteSize(long bytes) {
         if (bytes <= 1024) {
-            return bytes + " b";
+            return bytes + " B";
         }
-        String[] units = {"kb", "mb", "gb", "tb"};
+        String[] units = {"KB", "MB", "GB", "TB"};
         double value = bytes;
         int unitIndex = -1;
         while (value >= 1024 && unitIndex < units.length - 1) {

@@ -1,5 +1,6 @@
 package com.luoye.dpt;
 
+import com.luoye.dpt.config.ShellConfig;
 import com.luoye.dpt.util.CryptoUtils;
 import com.luoye.dpt.util.KeyUtils;
 
@@ -34,9 +35,13 @@ public class ConfigKeyDerivationTest {
         randomKey[9] = 0x74;
 
         String packageName = "com.example.app";
-        String keyMaterial = packageName + "_" + "a1b2c3d4e5f67890";
+        String keyPart = "0123456789abcdef0123456789abcdef";
+        String keyMaterial = packageName + "_" + "a1b2c3d4e5f67890" + "_" + keyPart;
         byte[] aesKey = CryptoUtils.hmacSha256(randomKey, keyMaterial);
         Assert.assertEquals(32, aesKey.length);
+
+        String withoutKeyPart = packageName + "_" + "a1b2c3d4e5f67890";
+        Assert.assertFalse(Arrays.equals(aesKey, CryptoUtils.hmacSha256(randomKey, withoutKeyPart)));
 
         byte[] iv = KeyUtils.generateIV(randomKey);
         Assert.assertEquals(16, iv.length);
@@ -48,6 +53,30 @@ public class ConfigKeyDerivationTest {
         Assert.assertNotNull(cipher);
         Assert.assertTrue(cipher.length > 0);
         Assert.assertEquals(0, cipher.length % 16);
+    }
+
+    @Test
+    public void testGenerateKeyPart() {
+        String keyPart = KeyUtils.generateKeyPart();
+        Assert.assertNotNull(keyPart);
+        Assert.assertEquals(32, keyPart.length());
+        Assert.assertTrue(keyPart.matches("[0-9a-f]{32}"));
+        Assert.assertNotEquals(keyPart, KeyUtils.generateKeyPart());
+    }
+
+    @Test
+    public void testShellConfigJsonContainsKeyPart() {
+        ShellConfig shellConfig = ShellConfig.getInstance();
+        String previousShellPackageName = shellConfig.getShellPackageName();
+        shellConfig.setShellPackageName("com.luoye.dpt");
+        shellConfig.setKeyPart("fedcba9876543210fedcba9876543210");
+        try {
+            String json = shellConfig.toJson();
+            Assert.assertTrue(json.contains("\"key_part\":\"fedcba9876543210fedcba9876543210\""));
+        } finally {
+            shellConfig.setKeyPart(null);
+            shellConfig.setShellPackageName(previousShellPackageName);
+        }
     }
 
     @Test(expected = IllegalArgumentException.class)

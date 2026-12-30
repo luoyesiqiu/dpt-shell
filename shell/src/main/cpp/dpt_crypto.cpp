@@ -3,6 +3,7 @@
 //
 
 #include "dpt_crypto.h"
+#include "aes/aes_whitebox.h"
 #include <cstring>
 
 std::vector<uint8_t> hmac_sha256(const uint8_t *key,
@@ -29,63 +30,15 @@ std::vector<uint8_t> hmac_sha256(const uint8_t *key,
     return out;
 }
 
-std::vector<uint8_t> aes_cbc_decrypt(const uint8_t *key,
-                                     size_t key_bits,
-                                     const uint8_t *iv,
-                                     const uint8_t *in,
-                                     size_t inlen) {
-    if (key == nullptr || iv == nullptr || in == nullptr || inlen == 0 || (inlen % 16) != 0) {
-        DLOGE("invalid aes cbc input");
-        return {};
-    }
-    if (key_bits != 128 && key_bits != 192 && key_bits != 256) {
-        DLOGE("unsupported aes key bits: %zu", key_bits);
+std::vector<uint8_t> whitebox_ctr_decrypt(const uint8_t *nonce,
+                                          const uint8_t *in,
+                                          size_t inlen) {
+    if (nonce == nullptr || in == nullptr || inlen == 0) {
+        DLOGE("invalid whitebox ctr input");
         return {};
     }
 
-    std::vector<uint8_t> out_vec(inlen);
-
-    mbedtls_aes_context ctx;
-    mbedtls_aes_init(&ctx);
-
-    int setkey_ret = mbedtls_aes_setkey_dec(&ctx, key, static_cast<unsigned int>(key_bits));
-
-    if(setkey_ret == 0) {
-        DLOGD("set key success");
-    }
-    else {
-        DLOGE("set key fail");
-        mbedtls_aes_free(&ctx);
-        return {};
-    }
-
-    uint8_t new_iv[16] = {0};
-    memcpy(new_iv, iv, 16);
-
-    int ret = mbedtls_aes_crypt_cbc(&ctx, MBEDTLS_AES_DECRYPT, inlen, new_iv, in, out_vec.data());
-
-    if(ret == 0) {
-        DLOGD("decrypt ret: %d", ret);
-    }
-    else {
-        DLOGE("decrypt fail");
-        mbedtls_aes_free(&ctx);
-        return {};
-    }
-
-    if (!out_vec.empty()) {
-        uint8_t pad = out_vec.back();
-        DLOGD("padding: %d", pad);
-        if (pad > 0 && pad <= 16 && pad <= out_vec.size()) {
-            out_vec.resize(out_vec.size() - pad);
-        } else {
-            DLOGE("invalid padding");
-            mbedtls_aes_free(&ctx);
-            return {};
-        }
-    }
-
-    mbedtls_aes_free(&ctx);
-
-    return out_vec;
+    std::vector<uint8_t> out(inlen);
+    dpt_aes_decrypt_ctr(nonce, in, inlen, out.data());
+    return out;
 }

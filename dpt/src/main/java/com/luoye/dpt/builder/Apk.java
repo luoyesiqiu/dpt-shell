@@ -167,7 +167,7 @@ public class Apk extends AndroidPackage {
         shellConfig.setAppComponentFactoryName(acfName);
     }
 
-    private static void process(Apk apk) {
+    private static void process(Apk apk) throws IOException {
         byte[] encKey = KeyUtils.generateKey();
 
         File apkFile = new File(apk.getFilePath());
@@ -220,7 +220,7 @@ public class Apk extends AndroidPackage {
         /*======================================*
          * Build package
          *======================================*/
-        apk.writeConfig(apkMainProcessPath, encKey);
+        apk.writeConfig(apkMainProcessPath);
 
         boolean buildSuccess = apk.buildPackage(apkFile.getAbsolutePath(), apkMainProcessPath, FileUtils.getUserDir());
 

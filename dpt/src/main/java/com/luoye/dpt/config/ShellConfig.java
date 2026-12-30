@@ -50,6 +50,9 @@ public class ShellConfig {
     @JSONField(name = "risk_check_flags")
     private int riskCheckFlags;
 
+    @JSONField(name = "key_part")
+    private String keyPart;
+
     private ShellConfig() {
     }
 
@@ -194,6 +197,14 @@ public class ShellConfig {
         this.riskCheckFlags = riskCheckFlags;
     }
 
+    public String getKeyPart() {
+        return keyPart;
+    }
+
+    public void setKeyPart(String keyPart) {
+        this.keyPart = keyPart;
+    }
+
     public String getJniSlashClassName() {
         return String.format(Locale.US, "%s/%s",
                 getSlashShellPackageName(),
@@ -229,6 +240,7 @@ public class ShellConfig {
         jsonObject.put("junk_cls_name", getJunkClassName());
         jsonObject.put("risk_check_flags", getRiskCheckFlags());
         jsonObject.put(AY_KEY_PKG, getAppPackageName());
+        jsonObject.put("key_part", getKeyPart());
         return jsonObject.toString();
     }
 
