@@ -16,6 +16,8 @@
 #include <optional>
 #include <sys/syscall.h>
 #include <sys/uio.h>
+#include <dirent.h>
+#include <sys/stat.h>
 
 #include "dpt_util.h"
 // getSourceDir 的回退需要 g_shell_config.app_package_name 来挑出本应用的 APK。
@@ -440,37 +442,41 @@ static uint32_t readZipLength(const uint8_t *data, size_t size) {
     return length;
 }
 
-DPT_ENCRYPT static void
-writeDexAchieve(const char *dexAchievePath, void *package_addr, size_t package_size) {
-    DLOGD("zipCode open = %s", dexAchievePath);
-    FILE *fp = fopen(dexAchievePath, "wb");
-    if (fp != nullptr) {
-        auto entry = read_zip_file_entry(package_addr, package_size, COMBINE_DEX_FILES_NAME_IN_ZIP);
-        if (entry.has_value()) {
-            auto [entry_data, entry_size] = entry.value();
-            DLOGD("Read classes.dex of size: %lu", (unsigned long) entry_size);
-            uint32_t zipDataLen = readZipLength((uint8_t *) entry_data, entry_size);
-            DLOGD("Extracted zip data length: %u", (unsigned int) zipDataLen);
-
-            if (zipDataLen > 0 && entry_size > zipDataLen + 4) {
-                // Zip file data starts at the end of classes.dex minus the zip length and 4 bytes for the length field
-                uint8_t *zipDataStart = (uint8_t *) entry_data + (entry_size - zipDataLen - 4);
-                fwrite(zipDataStart, 1, zipDataLen, fp);
-                DLOGD("Zip file extracted and written successfully.");
-            } else {
-                DLOGE("Invalid zip data length: %u. dex_files_size: %lu", (unsigned int) zipDataLen,
-                      (unsigned long) entry_size);
-            }
-
-            delete[] entry_data;
-        } else {
-            DLOGE("Failed to read classes.dex.");
+static uint32_t dexCrc32(const uint8_t *data, size_t size) {
+    uint32_t crc = 0xffffffffu;
+    for (size_t i = 0; i < size; i++) {
+        crc ^= data[i];
+        for (int k = 0; k < 8; k++) {
+            crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
         }
-        fclose(fp);
-
-    } else {
-        DLOGE("WTF! zipCode write fail: %s", strerror(errno));
     }
+    return crc ^ 0xffffffffu;
+}
+
+static void removeTree(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        return;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        unlink(path);
+        return;
+    }
+    DIR *dir = opendir(path);
+    if (dir != nullptr) {
+        struct dirent *entry;
+        while ((entry = readdir(dir)) != nullptr) {
+            if (strcmp(entry->d_name, ".") == 0 ||
+                strcmp(entry->d_name, "..") == 0) {
+                continue;
+            }
+            char child[512];
+            snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+            removeTree(child);
+        }
+        closedir(dir);
+    }
+    rmdir(path);
 }
 
 DPT_ENCRYPT void extractDexesInNeeded(JNIEnv *env, void *package_addr, size_t package_size) {
@@ -480,23 +486,74 @@ DPT_ENCRYPT void extractDexesInNeeded(JNIEnv *env, void *package_addr, size_t pa
     char codeCachePathChs[256] = {0};
     getCodeCachePath(env, codeCachePathChs, ARRAY_LENGTH(codeCachePathChs));
 
-    if (access(codeCachePathChs, F_OK) == 0) {
-        if (access(compressedDexesPathChs, F_OK) != 0) {
-            writeDexAchieve(compressedDexesPathChs, package_addr, package_size);
-            chmod(compressedDexesPathChs, 0444);
-            DLOGI("%s write finish", compressedDexesPathChs);
-
-        } else {
-            DLOGI("dex files is achieved!");
-        }
-    } else {
-        if (mkdir(codeCachePathChs, 0775) == 0) {
-            writeDexAchieve(compressedDexesPathChs, package_addr, package_size);
-            chmod(compressedDexesPathChs, 0444);
-        } else {
-            DLOGE("WTF! extractDexes cannot make code_cache directory!");
-        }
+    if (access(codeCachePathChs, F_OK) != 0 &&
+        mkdir(codeCachePathChs, 0775) != 0) {
+        DLOGE("WTF! extractDexes cannot make code_cache directory!");
+        return;
     }
+
+    // Extract the dex archive embedded at the end of classes.dex.
+    auto entry = read_zip_file_entry(package_addr, package_size, COMBINE_DEX_FILES_NAME_IN_ZIP);
+    if (!entry.has_value()) {
+        DLOGE("Failed to read classes.dex.");
+        return;
+    }
+    auto [entry_data, entry_size] = entry.value();
+    uint32_t zipDataLen = readZipLength((uint8_t *) entry_data, entry_size);
+    if (zipDataLen == 0 || entry_size <= zipDataLen + 4) {
+        DLOGE("Invalid zip data length: %u. dex_files_size: %lu",
+              (unsigned int) zipDataLen, (unsigned long) entry_size);
+        delete[] entry_data;
+        return;
+    }
+    uint8_t *zipDataStart = (uint8_t *) entry_data + (entry_size - zipDataLen - 4);
+    uint32_t newCrc = dexCrc32(zipDataStart, zipDataLen);
+
+    // Reuse the cached archive only when size and CRC match. The old
+    // exists-only check kept a stale dex (and its oat/vdex) after an
+    // update installed over the previous build.
+    bool upToDate = false;
+    FILE *existing = fopen(compressedDexesPathChs, "rb");
+    if (existing != nullptr) {
+        fseek(existing, 0, SEEK_END);
+        long existingSize = ftell(existing);
+        if (existingSize == (long) zipDataLen) {
+            fseek(existing, 0, SEEK_SET);
+            uint8_t *buf = new uint8_t[existingSize];
+            if (fread(buf, 1, existingSize, existing) == (size_t) existingSize &&
+                dexCrc32(buf, existingSize) == newCrc) {
+                upToDate = true;
+            }
+            delete[] buf;
+        }
+        fclose(existing);
+    }
+    if (upToDate) {
+        DLOGI("dex files is achieved! crc=%08x", newCrc);
+        delete[] entry_data;
+        return;
+    }
+
+    DLOGI("dex archive changed, rewriting %s crc=%08x",
+          compressedDexesPathChs, newCrc);
+    chmod(compressedDexesPathChs, 0644);
+    FILE *fp = fopen(compressedDexesPathChs, "wb");
+    if (fp == nullptr) {
+        DLOGE("WTF! zipCode write fail: %s", strerror(errno));
+        delete[] entry_data;
+        return;
+    }
+    fwrite(zipDataStart, 1, zipDataLen, fp);
+    fclose(fp);
+    chmod(compressedDexesPathChs, 0444);
+    delete[] entry_data;
+
+    // Drop compiled oat/vdex for the old dex so ART re-verifies the
+    // new one instead of reusing stale verification state.
+    char oatPath[320] = {0};
+    snprintf(oatPath, sizeof(oatPath), "%soat", codeCachePathChs);
+    removeTree(oatPath);
+    DLOGI("%s write finish, oat cache purged", compressedDexesPathChs);
 }
 
 DPT_ENCRYPT static size_t align_to_page_size(size_t size) {

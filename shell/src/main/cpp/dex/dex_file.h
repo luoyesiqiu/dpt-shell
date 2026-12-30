@@ -6,6 +6,7 @@
 #define DPT_DEX_FILE_H
 
 #include <stdint.h>
+#include <memory>
 #include <string>
 
 namespace dpt {
@@ -163,9 +164,16 @@ namespace dpt {
         static size_t readFields(uint8_t *data, dpt::dex::ClassDataField *fields, uint64_t count);
         static size_t readMethods(uint8_t *data, dpt::dex::ClassDataMethod *method, uint64_t count);
         static size_t getFieldsSize(uint8_t *data,uint64_t count);
+        // Bounded variants: return false without writing past the
+        // output array if any uleb128 or entry leaves [data, end).
+        static bool readFieldsBounded(const uint8_t *data, const uint8_t *end,
+                                      uint64_t count, size_t *read);
+        static bool readMethodsBounded(const uint8_t *data, const uint8_t *end,
+                                       dpt::dex::ClassDataMethod *method,
+                                       uint64_t count, size_t *read);
     };
 
-    namespace V21 {
+    namespace V21_27 {
         class DexFile {
         public:
             //vtable pointer
@@ -210,9 +218,9 @@ namespace dpt {
             const dex::ClassDef *const class_defs_;
 
         };
-    } //namespace V21
+    } //namespace V21_27
 
-    namespace V28 {
+    namespace V28_33 {
         class DexFile {
         public:
             //vtable pointer
@@ -224,7 +232,9 @@ namespace dpt {
             // The size of the underlying memory allocation in bytes.
             const size_t size_;
 
-            // The base address of the data section (same as Begin() for standard dex).
+            // The base address of the data section (same as Begin() for standard
+            // dex, shared-data range for compact dex). container_ is at the
+            // end of the AOSP object, after oat_dex_file_, not before header_.
             const uint8_t *const data_begin_;
 
             // The size of the data section.
@@ -260,15 +270,42 @@ namespace dpt {
             const dex::ClassDef *const class_defs_;
 
         };
-    } //namespace V28
+    } //namespace V28_33
 
-    namespace V35 {
-        template <typename T>
-        class ArrayRef {
-        private:
-            T* array_;
-            size_t size_;
+    template <typename T>
+    class ArrayRef {
+    public:
+        T* array_;
+        size_t size_;
+    };
+
+    // API 34: data_ ArrayRef replaces data_begin_/data_size_, size_
+    // still present. Field order per android-14.0.0_r1
+    // libdexfile/dex/dex_file.h.
+    namespace V34 {
+        class DexFile {
+        public:
+            void *_;
+
+            const uint8_t *const begin_;
+            const size_t size_;
+            ArrayRef<const uint8_t> const data_;
+            const std::string location_;
+            const uint32_t location_checksum_;
+            const dex::Header *const header_;
+            const dex::StringId *const string_ids_;
+            const dex::TypeId *const type_ids_;
+            const dex::FieldId *const field_ids_;
+            const dex::MethodId *const method_ids_;
+            const dex::ProtoId *const proto_ids_;
+            const dex::ClassDef *const class_defs_;
         };
+    } //namespace V34
+
+    // API 35-36: unused_size_ occupies the old size_ slot, Size() is
+    // header_->file_size_, data_ spans the whole DEX container (v41)
+    // or the shared-data range (compact dex).
+    namespace V35_36 {
         class DexFile {
         public:
             void *_;
@@ -325,7 +362,10 @@ namespace dpt {
             // Points to the base of the class definition list.
             const dex::ClassDef* class_defs_;
         };
-    } //namespace V35
+    } //namespace V35_36
+    namespace V21 = V21_27;
+    namespace V28 = V28_33;
+    namespace V35 = V35_36;
 };//namespace dpt
 
 #endif //DPT_DEX_FILE_H
