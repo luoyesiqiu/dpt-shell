@@ -21,6 +21,74 @@ def cargoTargetDir = new File(project.buildDir, "cargo-target")
 def tablesDir = rootProject.ext.whiteboxTablesDir
 def tablesHeader = new File(tablesDir, "aes_whitebox_tables.h")
 def dynDir = new File(rootProject.projectDir, "executable${File.separator}shell-files${File.separator}dyn")
+def androidApi = rootProject.ext.minSdkVersion
+def ndkHostTag = hostOs == "windows" ? "windows-x86_64" : (hostOs == "mac" ? "darwin-x86_64" : "linux-x86_64")
+
+def localProperties = new Properties()
+def localPropertiesFile = new File(rootProject.projectDir, "local.properties")
+if (localPropertiesFile.isFile()) {
+    localPropertiesFile.withInputStream { localProperties.load(it) }
+}
+
+def ndkClangDirCache = null
+def resolveNdkClangDir = {
+    if (ndkClangDirCache != null) {
+        return ndkClangDirCache
+    }
+    def candidates = []
+    [System.getenv("ANDROID_NDK_HOME"), System.getenv("ANDROID_NDK_ROOT"), System.getenv("ANDROID_NDK")].each { dir ->
+        if (dir != null && !dir.isEmpty()) {
+            candidates << new File(dir)
+        }
+    }
+    def sdkDirs = []
+    def sdkDirProp = localProperties.getProperty("sdk.dir")
+    if (sdkDirProp != null && !sdkDirProp.isEmpty()) {
+        sdkDirs << new File(sdkDirProp)
+    }
+    [System.getenv("ANDROID_HOME"), System.getenv("ANDROID_SDK_ROOT")].each { dir ->
+        if (dir != null && !dir.isEmpty()) {
+            sdkDirs << new File(dir)
+        }
+    }
+    sdkDirs.each { sdkDir ->
+        def ndkRoot = new File(sdkDir, "ndk")
+        if (ndkRoot.isDirectory()) {
+            ndkRoot.listFiles()?.each { candidate ->
+                if (candidate.isDirectory()) {
+                    candidates << candidate
+                }
+            }
+        }
+    }
+    def versionKey = { String name ->
+        name.split('[.-]').collect { token ->
+            def matcher = (token =~ /^(\d+)/)
+            matcher.find() ? matcher.group(1).toInteger() : 0
+        }
+    }
+    candidates = candidates.unique { it.canonicalPath }.findAll { candidate ->
+        new File(candidate, "toolchains${File.separator}llvm${File.separator}prebuilt${File.separator}${ndkHostTag}${File.separator}bin").isDirectory()
+    }
+    if (candidates.isEmpty()) {
+        throw new GradleException("Android NDK not found. Set ANDROID_NDK_HOME or install the NDK via Android SDK.")
+    }
+    candidates.sort { a, b ->
+        def ka = versionKey(a.name)
+        def kb = versionKey(b.name)
+        for (int i = 0; i < Math.max(ka.size(), kb.size()); i++) {
+            def va = i < ka.size() ? ka[i] : 0
+            def vb = i < kb.size() ? kb[i] : 0
+            if (va != vb) {
+                return vb <=> va
+            }
+        }
+        return 0
+    }
+    ndkClangDirCache = new File(candidates.first(),
+            "toolchains${File.separator}llvm${File.separator}prebuilt${File.separator}${ndkHostTag}${File.separator}bin")
+    return ndkClangDirCache
+}
 
 def isExecutableOnPath = { String name ->
     def path = System.getenv("PATH") ?: ""
@@ -141,7 +209,7 @@ tasks.register('cargoBuild', Exec) {
     }
 }
 
-// Runtime OS/architecture layout matches WhiteboxCrypto's os.name/os.arch selection.
+// Runtime OS/architecture layout matches WhiteboxCrypto's dyn/<os>/<arch> selection.
 def platforms = [
         [runtimeOs: 'windows', arch: 'x86_64', libName: 'dpt_aes.dll'],
         [runtimeOs: 'windows', arch: 'x86', libName: 'dpt_aes.dll'],
@@ -149,6 +217,10 @@ def platforms = [
         [runtimeOs: 'linux', arch: 'x86', libName: 'libdpt_aes.so'],
         [runtimeOs: 'mac', arch: 'arm64', libName: 'libdpt_aes.dylib'],
         [runtimeOs: 'mac', arch: 'x86_64', libName: 'libdpt_aes.dylib'],
+        [runtimeOs: 'android', arch: 'arm', libName: 'libdpt_aes.so'],
+        [runtimeOs: 'android', arch: 'arm64', libName: 'libdpt_aes.so'],
+        [runtimeOs: 'android', arch: 'x86', libName: 'libdpt_aes.so'],
+        [runtimeOs: 'android', arch: 'x86_64', libName: 'libdpt_aes.so'],
 ]
 
 def buildTaskNames = []
@@ -160,7 +232,7 @@ platforms.each { platform ->
     def libName = platform.libName
 
     if (runtimeOs == hostOs && arch == hostArch) {
-        artifacts << [arch: arch, file: builtLib]
+        artifacts << [runtimeOs: runtimeOs, arch: arch, file: builtLib]
         return
     }
 
@@ -195,6 +267,24 @@ platforms.each { platform ->
                 '-L', "native=${toUnixPath(selfContainedDir)}",
                 '-L', "native=${toUnixPath(extraMuslLibDir)}"
         ].join(' ')
+    } else if (runtimeOs == "android") {
+        def androidTargets = [
+                arm    : [rustTarget: 'armv7-linux-androideabi', clangPrefix: 'armv7a-linux-androideabi'],
+                arm64  : [rustTarget: 'aarch64-linux-android', clangPrefix: 'aarch64-linux-android'],
+                x86    : [rustTarget: 'i686-linux-android', clangPrefix: 'i686-linux-android'],
+                x86_64 : [rustTarget: 'x86_64-linux-android', clangPrefix: 'x86_64-linux-android'],
+        ]
+        def androidTarget = androidTargets[arch]
+        target = androidTarget.rustTarget
+        ensureTargetInstalled(target)
+        def clangName = "${androidTarget.clangPrefix}${androidApi}-clang" + (os.isWindows() ? ".cmd" : "")
+        def clangFile = new File(resolveNdkClangDir(), clangName)
+        if (!clangFile.isFile()) {
+            throw new GradleException("Android NDK clang wrapper not found: ${clangFile.absolutePath}")
+        }
+        linker = clangFile.absolutePath
+        // libc is dropped by --as-needed before the crate's __cxa_* references are seen.
+        rustflags = '-C link-arg=-Wl,--no-as-needed -C link-arg=-lc'
     } else {
         target = arch == "arm64" ? "aarch64-apple-darwin" : "x86_64-apple-darwin"
         ensureTargetInstalled(target)
@@ -202,7 +292,9 @@ platforms.each { platform ->
         rustflags = '-C link-arg=-install_name -C link-arg=@rpath/libdpt_aes.dylib'
     }
 
-    def taskName = "cargoBuild${runtimeOs == 'windows' ? 'Windows' : (runtimeOs == 'linux' ? 'Linux' : 'Mac')}${arch == 'x86_64' ? 'X64' : (arch == 'x86' ? 'X86' : 'Arm64')}"
+    def osSuffix = runtimeOs == 'windows' ? 'Windows' : (runtimeOs == 'linux' ? 'Linux' : (runtimeOs == 'mac' ? 'Mac' : 'Android'))
+    def archSuffix = arch == 'x86_64' ? 'X64' : (arch == 'x86' ? 'X86' : (arch == 'arm64' ? 'Arm64' : 'Arm'))
+    def taskName = "cargoBuild${osSuffix}${archSuffix}"
     def targetLib = new File(cargoTargetDir,
             "${target}${File.separator}release${File.separator}${libName}")
     def targetBuildDir = new File(cargoTargetDir,
@@ -243,26 +335,31 @@ platforms.each { platform ->
     }
 
     buildTaskNames << taskName
-    artifacts << [arch: arch, file: targetLib]
+    artifacts << [runtimeOs: runtimeOs, arch: arch, file: targetLib]
 }
 
 tasks.register('buildWhitebox', Copy) {
     group = 'build'
-    description = 'Copies the Rust whitebox AES native libraries to executable/shell-files/dyn/<arch>/'
+    description = 'Copies the Rust whitebox AES native libraries to executable/shell-files/dyn/<os>/<arch>/'
     dependsOn 'cargoBuild'
     dependsOn buildTaskNames
     artifacts.each { artifact ->
         from(artifact.file) {
-            into artifact.arch
+            into "${artifact.runtimeOs}/${artifact.arch}"
         }
     }
     into dynDir
 
     doFirst {
         dynDir.mkdirs()
-        // Remove libraries from the old flat layout.
-        ['dpt_aes.dll', 'libdpt_aes.so', 'libdpt_aes.dylib'].each { name ->
-            new File(dynDir, name).delete()
+        // Remove libraries and directories from the old flat layout.
+        ['dpt_aes.dll', 'libdpt_aes.so', 'libdpt_aes.dylib', 'arm', 'arm64', 'x86', 'x86_64'].each { name ->
+            def old = new File(dynDir, name)
+            if (old.isDirectory()) {
+                old.deleteDir()
+            } else {
+                old.delete()
+            }
         }
     }
 }

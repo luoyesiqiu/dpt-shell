@@ -23,6 +23,78 @@ pub unsafe extern "C" fn dpt_aes_encrypt_ctr(
     ctr_entry(nonce, input, len, output)
 }
 
+// JNI entry point for Android/Termux, where JNA cannot load its glibc dispatch library.
+#[cfg(target_os = "android")]
+mod android_jni {
+    use core::ffi::c_void;
+
+    type GetByteArrayElementsFn =
+        unsafe extern "C" fn(*mut *const c_void, *mut c_void, *mut u8) -> *mut i8;
+    type ReleaseByteArrayElementsFn =
+        unsafe extern "C" fn(*mut *const c_void, *mut c_void, *mut i8, i32);
+
+    // Indices in JNINativeInterface_ from jni.h.
+    const GET_BYTE_ARRAY_ELEMENTS_INDEX: usize = 184;
+    const RELEASE_BYTE_ARRAY_ELEMENTS_INDEX: usize = 192;
+    const JNI_ABORT: i32 = 2;
+
+    #[no_mangle]
+    pub unsafe extern "C" fn Java_com_luoye_dpt_util_WhiteboxCrypto_nativeEncryptCtr(
+        env: *mut *const c_void,
+        _clazz: *mut c_void,
+        nonce: *mut c_void,
+        input: *mut c_void,
+        len: i32,
+        output: *mut c_void,
+    ) -> i32 {
+        if env.is_null() || nonce.is_null() || len < 0 {
+            return -1;
+        }
+        if len == 0 {
+            return 0;
+        }
+        if input.is_null() || output.is_null() {
+            return -1;
+        }
+
+        let table = *env as *const *const c_void;
+        let get_elements = core::mem::transmute::<*const c_void, GetByteArrayElementsFn>(
+            *table.add(GET_BYTE_ARRAY_ELEMENTS_INDEX),
+        );
+        let release_elements = core::mem::transmute::<*const c_void, ReleaseByteArrayElementsFn>(
+            *table.add(RELEASE_BYTE_ARRAY_ELEMENTS_INDEX),
+        );
+
+        let nonce_elems = get_elements(env, nonce, core::ptr::null_mut());
+        if nonce_elems.is_null() {
+            return -1;
+        }
+        let input_elems = get_elements(env, input, core::ptr::null_mut());
+        if input_elems.is_null() {
+            release_elements(env, nonce, nonce_elems, JNI_ABORT);
+            return -1;
+        }
+        let output_elems = get_elements(env, output, core::ptr::null_mut());
+        if output_elems.is_null() {
+            release_elements(env, nonce, nonce_elems, JNI_ABORT);
+            release_elements(env, input, input_elems, JNI_ABORT);
+            return -1;
+        }
+
+        let ret = crate::dpt_aes_encrypt_ctr(
+            nonce_elems as *const u8,
+            input_elems as *const u8,
+            len as u32,
+            output_elems as *mut u8,
+        );
+
+        release_elements(env, nonce, nonce_elems, JNI_ABORT);
+        release_elements(env, input, input_elems, JNI_ABORT);
+        release_elements(env, output, output_elems, if ret == 0 { 0 } else { JNI_ABORT });
+        ret
+    }
+}
+
 unsafe fn ctr_entry(
     nonce: *const u8,
     input: *const u8,

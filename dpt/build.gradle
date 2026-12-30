@@ -598,6 +598,17 @@ def whiteboxLibName() {
     return "libdpt_aes.so"
 }
 
+def whiteboxOsDir() {
+    def os = org.gradle.internal.os.OperatingSystem.current()
+    if (os.isWindows()) {
+        return "windows"
+    }
+    if (os.isMacOsX()) {
+        return "mac"
+    }
+    return "linux"
+}
+
 def whiteboxArchDir() {
     def arch = System.getProperty("os.arch", "").toLowerCase()
     if (arch in ["amd64", "x86_64", "x64", "x86-64"]) {
@@ -609,6 +620,9 @@ def whiteboxArchDir() {
     if (arch in ["aarch64", "arm64"]) {
         return "arm64"
     }
+    if (arch in ["arm", "armv7", "armv7l", "armv8l", "armeabi-v7a"]) {
+        return "arm"
+    }
     throw new GradleException("Unsupported JVM architecture for whitebox tests: ${arch}")
 }
 
@@ -616,5 +630,5 @@ test {
     dependsOn ':cipher:buildWhitebox'
     systemProperty 'dpt.whitebox.lib',
             new File(rootProject.projectDir,
-                    "executable${File.separator}shell-files${File.separator}dyn${File.separator}${whiteboxArchDir()}${File.separator}${whiteboxLibName()}").absolutePath
+                    "executable${File.separator}shell-files${File.separator}dyn${File.separator}${whiteboxOsDir()}${File.separator}${whiteboxArchDir()}${File.separator}${whiteboxLibName()}").absolutePath
 }
