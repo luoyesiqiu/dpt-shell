@@ -14,6 +14,10 @@ set(DPT_NATIVE_SOURCE
         common/dpt_string.c
         dex/dex_file.cpp
         dex/CodeItemStore.cpp
+        external/xz/xz_crc32.c
+        external/xz/xz_dec_stream.c
+        external/xz/xz_dec_lzma2.c
+        external/xz/xz_dec_bcj.c
         reflect/dalvik_system_BaseDexClassLoader.cpp
         reflect/dalvik_system_DexPathList.cpp
         reflect/java_io_File.cpp
